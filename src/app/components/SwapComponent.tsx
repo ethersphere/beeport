@@ -84,6 +84,7 @@ import {
 import { STAMPS_REGISTRY_V2_ADDRESS, STAMPS_REGISTRY_V2_ABI } from './constants';
 import {
   uploadFileClientSide,
+  manifestPathForFilename,
   uploadMultipleFilesClientSide,
   uploadFilesAsCollectionClientSide,
   StampNotReadyError,
@@ -1657,7 +1658,7 @@ const SwapComponent: React.FC = () => {
           refHex,
           postageBatchId,
           Date.now() + 30 * 24 * 60 * 60 * 1000,
-          file.name,
+          result.filename,
           false,
           file.size,
           false,
@@ -1696,7 +1697,7 @@ const SwapComponent: React.FC = () => {
           diagnosticSuffix,
         isSuccess: true,
         reference: refHex,
-        filename: file.name,
+        filename: result.filename,
       });
       setUploadStep('complete');
       setSelectedDays(null);
@@ -1948,7 +1949,7 @@ const SwapComponent: React.FC = () => {
         for (const r of result.results) {
           if (r.success && r.reference) {
             const refHex = r.reference.startsWith('0x') ? r.reference.slice(2) : r.reference;
-            const file = files.find(f => f.name === r.filename);
+            const file = files.find(f => manifestPathForFilename(f.name) === r.filename);
             saveUploadReference(
               refHex,
               postageBatchId,

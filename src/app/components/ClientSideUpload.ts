@@ -350,6 +350,8 @@ export interface IssuerStateSocResult {
 export interface ClientSideUploadResult {
   /** 0x-prefixed hex of the manifest (root) reference. */
   reference: `0x${string}`;
+  /** Path of the file in the manifest; the file opens at `/bzz/<ref>/<filename>`. */
+  filename: string;
   /** Number of leaf chunks produced by BMT chunking the file. */
   fileChunkCount: number;
   /** Number of chunks produced by BMT chunking the manifest. */
@@ -1224,7 +1226,7 @@ async function uploadFileClientSideUnlocked(
     onStatus?.('Building manifest…');
     const manifest = new MantarayNode();
 
-    const filename = sanitiseFilename(file.name);
+    const filename = manifestPathForFilename(file.name);
     const contentType = inferContentType(file);
 
     // Fork key MUST be the bare filename (no leading slash). Bee resolves
@@ -1353,6 +1355,7 @@ async function uploadFileClientSideUnlocked(
 
     return {
       reference: `0x${manifestRef.toHex()}` as `0x${string}`,
+      filename,
       fileChunkCount,
       manifestChunkCount,
       elapsedMs,
@@ -1982,9 +1985,16 @@ function sleep(ms: number): Promise<void> {
   return new Promise(r => setTimeout(r, ms));
 }
 
-function sanitiseFilename(name: string): string {
-  // Mantaray paths must be ASCII-safe; the gateway used to choke on non-Latin1.
-  return name.normalize('NFKD').replace(/[^\x20-\x7e]/g, '_');
+/**
+ * The path a file gets inside its manifest, and so in `/bzz/<ref>/<path>`.
+ * Keeps the real name: manifest paths are UTF-8 bytes, and Bee matches the
+ * percent-decoded URL path against them (its router does not use encoded
+ * paths). NFC, because macOS hands out decomposed names (`e` + U+0301) and a
+ * link built from the composed form would not match. Only control characters
+ * are replaced. Links must use this value, URL-encoded.
+ */
+export function manifestPathForFilename(name: string): string {
+  return name.normalize('NFC').replace(/[\x00-\x1f\x7f]/g, '_');
 }
 
 function inferContentType(file: File): string {
@@ -2653,7 +2663,7 @@ async function uploadMultipleFilesClientSideUnlocked(
         const fileChunkCount = ctx.chunksUploaded - before;
 
         const manifest = new MantarayNode();
-        const filename = sanitiseFilename(file.name);
+        const filename = manifestPathForFilename(file.name);
         const contentType = inferContentType(file);
         manifest.addFork(filename, rootChunk.hash(), {
           'Content-Type': contentType,
@@ -2668,7 +2678,8 @@ async function uploadMultipleFilesClientSideUnlocked(
         const manifestChunkCount = ctx.chunksUploaded - beforeManifest;
 
         results.push({
-          filename: file.name,
+          // The manifest path, so links built from it resolve.
+          filename,
           reference: `0x${manifestRef.toHex()}` as `0x${string}`,
           fileChunkCount,
           manifestChunkCount,

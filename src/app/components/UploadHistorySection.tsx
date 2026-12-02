@@ -552,8 +552,15 @@ const UploadHistorySection: React.FC<UploadHistoryProps> = ({ address, setShowUp
     const ref = record.reference.startsWith('0x')
       ? record.reference.slice(2)
       : record.reference;
-    if (record.filename && !isArchiveFile(record.filename)) {
-      return `${base}${ref}/${record.filename}`;
+    // A folder or website opens at the root (its index document); its
+    // `filename` is the folder name, which is not a path in the manifest.
+    if (
+      record.filename &&
+      !record.isFolderUpload &&
+      !record.isWebpageUpload &&
+      !isArchiveFile(record.filename)
+    ) {
+      return `${base}${ref}/${encodeURIComponent(record.filename)}`;
     }
     return `${base}${ref}/`;
   };
