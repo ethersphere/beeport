@@ -1181,8 +1181,8 @@ const UploadHistorySection: React.FC<UploadHistoryProps> = ({ address, setShowUp
         </div>
       )}
 
-      {/* ENS Note */}
-      {address && history.length > 0 && (
+      {/* ENS Note: only when a visible row has an ENS button (websites only). */}
+      {address && filteredHistory.some(record => getFileType(record) === 'websites') && (
         <div className={styles.ensNote}>
           <svg
             width="16"
@@ -1198,7 +1198,7 @@ const UploadHistorySection: React.FC<UploadHistoryProps> = ({ address, setShowUp
             <line x1="12" y1="16" x2="12" y2="12" />
             <line x1="12" y1="8" x2="12.01" y2="8" />
           </svg>
-          <span>Click on ENS button to link reference to your ENS domain</span>
+          <span>Click the ENS button of a website to link it to your ENS domain.</span>
         </div>
       )}
 
