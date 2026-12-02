@@ -4,11 +4,13 @@ import styles from './css/SearchableTokenDropdown.module.css';
 import { toChecksumAddress } from './utils';
 import { MIN_TOKEN_BALANCE_USD } from './constants';
 
-// List of popular tokens to show when wallet is not connected
+// List of popular tokens to show when wallet is not connected, in this order.
+// BZZ is what storage is paid in; on Gnosis it buys storage without a swap.
 const POPULAR_TOKENS = [
   'ETH',
   'USDC',
   'USDT',
+  'BZZ',
   'WETH',
   'DAI',
   'WBTC',
