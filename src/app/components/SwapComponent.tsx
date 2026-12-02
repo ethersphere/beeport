@@ -94,6 +94,7 @@ import {
 } from './ClientSideUpload';
 import {
   extractArchiveToEntries,
+  isExtractableArchive,
   buildSwarmIndexHtml,
   hasRootIndexHtml,
 } from './FolderArchiveExtract';
@@ -2320,7 +2321,7 @@ const SwapComponent: React.FC = () => {
 
     // Single archive (.zip / .tar / .tar.gz / .tgz) with `serveUncompressed` on:
     // extract client-side and upload as a collection.
-    if (selectedFile && serveUncompressed && isArchiveFile(selectedFile.name)) {
+    if (selectedFile && serveUncompressed && isExtractableArchive(selectedFile.name)) {
       try {
         setStatusMessage({
           step: 'Uploading',
@@ -3163,7 +3164,7 @@ const SwapComponent: React.FC = () => {
                             const file = files[0] || null;
                             setSelectedFile(file);
                             setSelectedFiles([]);
-                            if (!file || !isArchiveFile(file.name)) {
+                            if (!file || !isExtractableArchive(file.name)) {
                               setIsWebpageUpload(false);
                             }
                           }
@@ -3253,11 +3254,7 @@ const SwapComponent: React.FC = () => {
                         both feed into the new self-custody pipeline. */}
                     {!isMultipleFiles &&
                       !isFolderUpload &&
-                      (selectedFile?.name.toLowerCase().endsWith('.zip') ||
-                        selectedFile?.name.toLowerCase().endsWith('.tar') ||
-                        selectedFile?.name.toLowerCase().endsWith('.tar.gz') ||
-                        selectedFile?.name.toLowerCase().endsWith('.tgz') ||
-                        selectedFile?.name.toLowerCase().endsWith('.gz')) && (
+                      isExtractableArchive(selectedFile?.name) && (
                         <div className={styles.checkboxWrapper}>
                           <input
                             type="checkbox"

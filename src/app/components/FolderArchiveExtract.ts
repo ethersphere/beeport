@@ -71,7 +71,26 @@ export async function extractZipToEntries(zipFile: File): Promise<ArchiveEntry[]
  * 1.1.x is preserved (PAX headers etc. handled the same way).
  */
 export function extractTarToEntries(tarBytes: Uint8Array): ArchiveEntry[] {
+  // POSIX and GNU TAR headers carry "ustar" at byte 257. Without it the bytes
+  // are not a TAR (for example a gzipped single file), and parsing them would
+  // give garbage entries or none.
+  const magic = new TextDecoder().decode(tarBytes.subarray(257, 262));
+  if (tarBytes.length < 512 || magic !== 'ustar') {
+    throw new Error(
+      'This file is not a ZIP or TAR archive, so it cannot be served uncompressed. ' +
+        'Turn off "Serve uncompressed" to upload it as one file.'
+    );
+  }
   const out: ArchiveEntry[] = [];
+  const decoder = new TextDecoder();
+  const field = (block: Uint8Array, from: number, to: number) => {
+    const bytes = block.subarray(from, to);
+    const end = bytes.indexOf(0);
+    return decoder.decode(end === -1 ? bytes : bytes.subarray(0, end));
+  };
+  // Name for the next entry, from a PAX 'x' header or a GNU 'L' header. These
+  // hold names that are longer than 100 bytes or not ASCII. They are not files.
+  let nextName: string | null = null;
   let offset = 0;
 
   while (offset + 512 <= tarBytes.length) {
@@ -80,39 +99,38 @@ export function extractTarToEntries(tarBytes: Uint8Array): ArchiveEntry[] {
     // Two consecutive zero blocks mark the end of the archive.
     if (block.every(byte => byte === 0)) break;
 
-    const nameBytes = block.subarray(0, 100);
-    let nameEnd = nameBytes.indexOf(0);
-    if (nameEnd === -1) nameEnd = 100;
-    const rawName = new TextDecoder().decode(nameBytes.subarray(0, nameEnd));
+    // File size: octal string in bytes 124..136.
+    const sizeStr = field(block, 124, 136).trim();
+    const size = sizeStr ? parseInt(sizeStr, 8) : 0;
+    // Type flag: byte 156. '0' or NUL = file, '5' = directory, 'x'/'g' = PAX,
+    // 'L'/'K' = GNU long name/link.
+    const typeFlag = String.fromCharCode(block[156]);
+    const dataStart = offset + 512;
+    const data = tarBytes.subarray(dataStart, Math.min(dataStart + size, tarBytes.length));
+    offset = dataStart + Math.ceil(size / 512) * 512;
 
-    if (!rawName) {
-      offset += 512;
+    if (typeFlag === 'x') {
+      // PAX records: "<len> <key>=<value>\n". Only `path` matters here.
+      const match = /(?:^|\n)\d+ path=([^\n]*)\n/.exec(decoder.decode(data));
+      if (match) nextName = match[1];
       continue;
     }
-
-    // File size: octal string in bytes 124..136.
-    const sizeStr = new TextDecoder()
-      .decode(block.subarray(124, 136))
-      .replace(/\0/g, '')
-      .trim();
-    const size = sizeStr ? parseInt(sizeStr, 8) : 0;
-
-    // Type flag: byte 156. '5' = directory; trailing slash also signals one.
-    const typeFlag = String.fromCharCode(block[156]);
-    const isDirectory = typeFlag === '5' || rawName.endsWith('/');
-
-    offset += 512; // past header
-
-    if (!isDirectory && size > 0 && !shouldFilterPath(rawName)) {
-      const dataEnd = offset + size;
-      if (dataEnd <= tarBytes.length) {
-        out.push({ path: normalisePath(rawName), data: tarBytes.subarray(offset, dataEnd) });
-      }
+    if (typeFlag === 'L') {
+      nextName = field(data, 0, data.length);
+      continue;
     }
-    if (size > 0) {
-      // Round up to next 512-byte boundary regardless of file vs directory.
-      offset += Math.ceil(size / 512) * 512;
-    }
+    if (typeFlag === 'g' || typeFlag === 'K') continue;
+
+    // ustar keeps long paths split into a prefix (bytes 345..500) and a name.
+    const prefix = field(block, 345, 500);
+    const shortName = field(block, 0, 100);
+    const rawName = nextName ?? (prefix ? `${prefix}/${shortName}` : shortName);
+    nextName = null;
+
+    const isFile = typeFlag === '0' || typeFlag === '\0' || typeFlag === '7';
+    if (!rawName || !isFile || rawName.endsWith('/') || size === 0) continue;
+    if (shouldFilterPath(rawName) || data.length < size) continue;
+    out.push({ path: normalisePath(rawName), data });
   }
 
   return out;
@@ -127,8 +145,19 @@ export function extractTarGzToEntries(gzBytes: Uint8Array): ArchiveEntry[] {
 }
 
 /**
+ * True for the archives {@link extractArchiveToEntries} can unpack: ZIP, TAR,
+ * and gzipped TAR. Other compressed files (`.gz` of a single file, `.xz`,
+ * `.bz2`, `.7z`, `.rar`, `.zst`, ...) upload as one file.
+ */
+export function isExtractableArchive(filename?: string): boolean {
+  if (!filename) return false;
+  const lower = filename.toLowerCase();
+  return ['.zip', '.tar', '.tar.gz', '.tgz'].some(ext => lower.endsWith(ext));
+}
+
+/**
  * Auto-detect ZIP / TAR / GZ from filename + magic bytes and extract to
- * entries. Returns an empty array if the format isn't recognised.
+ * entries. Throws when the bytes are not a ZIP or TAR archive.
  */
 export async function extractArchiveToEntries(file: File): Promise<ArchiveEntry[]> {
   const lower = file.name.toLowerCase();
