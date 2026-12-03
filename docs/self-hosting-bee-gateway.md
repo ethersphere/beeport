@@ -25,12 +25,11 @@ For Beeport to talk to your node from a browser you need three things:
    the gateway have different origins, the gateway must answer the
    `OPTIONS` preflight and `POST /chunks` with `Access-Control-Allow-*`
    headers. Without them, the browser shows `net::ERR_FAILED` or
-   "No 'Access-Control-Allow-Origin' header". The browser calls `/chunks`,
-   `/soc/*`, `/bzz/*`, `/health`, `/chainstate`, `/wallet`, `/stamps/*`, and
-   `/tags`. The request headers are standard Swarm headers
-   (`swarm-postage-stamp`, `swarm-postage-batch-id`, `swarm-pin`,
-   `swarm-deferred-upload`, `swarm-tag`, `swarm-index-document`,
-   `swarm-error-document`, `swarm-collection`).
+   "No 'Access-Control-Allow-Origin' header". The browser calls `/chunks`
+   (also `/chunks/stream` and `/chunks/{address}`), `/soc/*`, `/bzz/*`,
+   `/health`, `/chainstate`, `/batches/*`, `/stamps/*`, and `/wallet`. The
+   uploads send two request headers: `content-type` and
+   `swarm-postage-stamp`.
 
 Nginx + the local Bee node on `127.0.0.1:1633` is the recommended stack. If
 your platform already gives you HTTPS + CORS (e.g. Cloudflare in front of a
@@ -100,9 +99,9 @@ server {
     }
 
     # Single CORS-aware proxy block reused for every Bee endpoint.
-    # Use a `location ~ ^/(chunks|soc|bzz|stamps|wallet|tags|health|chainstate|reservestate)`
+    # Use a `location ~ ^/(chunks|soc|bzz|batches|stamps|wallet|health|chainstate)`
     # if you'd rather list them explicitly.
-    location ~ ^/(chunks|soc|bzz|stamps|wallet|tags|health|chainstate|reservestate)(/|$) {
+    location ~ ^/(chunks|soc|bzz|batches|stamps|wallet|health|chainstate)(/|$) {
         add_header 'Access-Control-Allow-Origin'      $cors_origin       always;
         add_header 'Access-Control-Allow-Methods'     $cors_allow_methods always;
         add_header 'Access-Control-Allow-Headers'     $cors_allow_headers always;
