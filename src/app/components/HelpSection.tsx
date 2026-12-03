@@ -8,7 +8,6 @@ import {
 } from './constants';
 
 interface HelpSectionProps {
-  nodeAddress: string;
   beeApiUrl: string;
   setBeeApiUrl: (value: string) => void;
   isCustomNode: boolean;
@@ -30,7 +29,6 @@ interface HelpSectionProps {
 }
 
 const HelpSection: React.FC<HelpSectionProps> = ({
-  nodeAddress,
   beeApiUrl,
   setBeeApiUrl,
   isCustomNode,
@@ -145,7 +143,6 @@ const HelpSection: React.FC<HelpSectionProps> = ({
                 <div className={styles.hint}>
                   Change API URL to custom value if you have remote node or local node running
                 </div>
-                <div className={styles.nodeAddress}>API Node Address {nodeAddress}</div>
               </div>
             </div>
           )}

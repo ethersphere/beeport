@@ -173,76 +173,20 @@ function globalBatchToStampInfo(batch: BeeGlobalBatch): StampInfo {
   };
 }
 
-function normalizeStampResponse(data: Record<string, unknown>): StampInfo {
-  const batchID =
-    typeof data.batchID === 'string'
-      ? data.batchID
-      : typeof data.batchId === 'string'
-        ? data.batchId
-        : '';
-
-  const utilizationRatio =
-    typeof data.utilizationRatio === 'number' ? data.utilizationRatio : undefined;
-
-  const utilization =
-    typeof data.utilization === 'number'
-      ? data.utilization
-      : utilizationRatio !== undefined
-        ? utilizationRatio * Math.pow(2, ((data.depth as number) ?? 22) - ((data.bucketDepth as number) ?? 16))
-        : 0;
-
-  return {
-    batchID,
-    utilization,
-    utilizationRatio,
-    usable: Boolean(data.usable ?? true),
-    depth: typeof data.depth === 'number' ? data.depth : 0,
-    amount: String(data.amount ?? '0'),
-    bucketDepth: typeof data.bucketDepth === 'number' ? data.bucketDepth : 16,
-    exists: Boolean(data.exists ?? true),
-    batchTTL: typeof data.batchTTL === 'number' ? data.batchTTL : 0,
-    label: typeof data.label === 'string' ? data.label : undefined,
-  };
-}
-
 /**
- * Resolve stamp / batch metadata from the gateway.
+ * Resolve batch metadata from the gateway with `GET /batches/{id}`.
  *
- * Order: `GET /stamps/{id}` (issuer-owned, includes utilization) then
- * `GET /batches/{id}` (chain-indexed, works for self-custody).
+ * The chain-indexed view works for every batch. `GET /stamps/{id}` is not
+ * asked: it only knows batches that the gateway node itself owns, and the
+ * self-custody batches are owned by the user's hot key.
  */
 export async function fetchStampBatchInfo(
   batchId: string,
   beeApiUrl: string
 ): Promise<StampInfo | null> {
   if (!beeApiUrl) return null;
-
-  const id = formatBatchId(batchId);
-
-  try {
-    const stampRes = await fetch(joinBeeUrl(beeApiUrl, `/stamps/${id}`), {
-      signal: AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS),
-      cache: 'no-store',
-    });
-
-    if (stampRes.ok) {
-      const data = (await stampRes.json()) as Record<string, unknown>;
-      return normalizeStampResponse(data);
-    }
-
-    if (stampRes.status !== 404) {
-      console.warn(`Bee /stamps returned ${stampRes.status} ${stampRes.statusText}`);
-    }
-  } catch (error) {
-    console.warn(`Could not reach Bee /stamps for ${batchId.slice(0, 10)}…:`, error);
-  }
-
   const global = await fetchGlobalBatch(batchId, beeApiUrl);
-  if (global) {
-    return globalBatchToStampInfo(global);
-  }
-
-  return null;
+  return global ? globalBatchToStampInfo(global) : null;
 }
 
 /** Headline utilization % — prefers Bee v2.8.1 `utilizationRatio` when present. */

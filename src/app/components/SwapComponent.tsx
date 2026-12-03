@@ -15,7 +15,6 @@ import { ExecutionStatus, UploadStep } from './types';
 import {
   GNOSIS_PRICE_ORACLE_ADDRESS,
   GNOSIS_PRICE_ORACLE_ABI,
-  DEFAULT_NODE_ADDRESS,
   GNOSIS_BZZ_ADDRESS,
   DEFAULT_SWARM_CONFIG,
   STORAGE_OPTIONS,
@@ -102,7 +101,7 @@ import {
   processNFTCollectionClientSide,
   type NFTCollectionUploadResult,
 } from './NFTCollectionClientSide';
-import { generateAndUpdateNonce, fetchNodeWalletAddress, formatDateEU } from './utils';
+import { generateAndUpdateNonce, formatDateEU } from './utils';
 import { useTokenManagement } from './TokenUtils';
 import { useBeeNodeHealth } from './BeeNodeHealth';
 
@@ -176,7 +175,6 @@ const SwapComponent: React.FC = () => {
   const [validityBlocksPerDay, setValidityBlocksPerDay] = useState(17280);
   const [selectedDays, setSelectedDays] = useState<number | null>(null);
   const [selectedDepth, setSelectedDepth] = useState(22);
-  const [nodeAddress, setNodeAddress] = useState<string>(DEFAULT_NODE_ADDRESS);
   const [isNewStampCreated, setIsNewStampCreated] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [totalUsdAmount, setTotalUsdAmount] = useState<string | null>(null);
@@ -703,21 +701,9 @@ const SwapComponent: React.FC = () => {
     }
   }, [isConnected, publicClient, walletClient, address, initializeLiFi]);
 
-  const fetchAndSetNodeWalletAddress = useCallback(async () => {
-    const address = await fetchNodeWalletAddress(beeApiUrl, DEFAULT_NODE_ADDRESS);
-    setNodeAddress(address);
-  }, [beeApiUrl]);
-
   // Self-custody mode does its own BZZ approve + createBatch directly against
   // the upstream Postage Stamp contract (`createSelfCustodyBatch`). The legacy
   // Registry-side allowance flow is gone.
-
-  useEffect(() => {
-    const fetchAndSetNode = async () => {
-      await fetchAndSetNodeWalletAddress();
-    };
-    fetchAndSetNode();
-  }, [beeApiUrl, fetchAndSetNodeWalletAddress]);
 
   useEffect(() => {
     if (!beeApiUrl) return;
@@ -2783,7 +2769,6 @@ const SwapComponent: React.FC = () => {
         </>
       ) : showHelp ? (
         <HelpSection
-          nodeAddress={nodeAddress}
           beeApiUrl={beeApiUrl}
           setBeeApiUrl={setBeeApiUrl}
           isCustomNode={isCustomNode}

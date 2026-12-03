@@ -27,7 +27,7 @@ For Beeport to talk to your node from a browser you need three things:
    headers. Without them, the browser shows `net::ERR_FAILED` or
    "No 'Access-Control-Allow-Origin' header". The browser calls `/chunks`
    (also `/chunks/stream` and `/chunks/{address}`), `/soc/*`, `/bzz/*`,
-   `/health`, `/chainstate`, `/batches/*`, `/stamps/*`, and `/wallet`. The
+   `/health`, `/chainstate`, and `/batches/*`. The
    uploads send two request headers: `content-type` and
    `swarm-postage-stamp`.
 
@@ -99,9 +99,9 @@ server {
     }
 
     # Single CORS-aware proxy block reused for every Bee endpoint.
-    # Use a `location ~ ^/(chunks|soc|bzz|batches|stamps|wallet|health|chainstate)`
+    # Use a `location ~ ^/(chunks|soc|bzz|batches|health|chainstate)`
     # if you'd rather list them explicitly.
-    location ~ ^/(chunks|soc|bzz|batches|stamps|wallet|health|chainstate)(/|$) {
+    location ~ ^/(chunks|soc|bzz|batches|health|chainstate)(/|$) {
         add_header 'Access-Control-Allow-Origin'      $cors_origin       always;
         add_header 'Access-Control-Allow-Methods'     $cors_allow_methods always;
         add_header 'Access-Control-Allow-Headers'     $cors_allow_headers always;
