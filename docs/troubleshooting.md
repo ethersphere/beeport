@@ -64,7 +64,8 @@ Keep the tab open and focused (background tabs get throttled). For multi-GB file
 | ------- | --- |
 | ZIP/TAR extract fails | Re-create the archive with standard compression; test extracting locally first |
 | Files missing after extract | Duplicate names or paths over 100 chars (TAR limit, auto-truncated) — see [Archive processing](./archive-processing.md) |
-| Website shows blank root | `index.html` must be at the archive/folder root; try the URL with a trailing `/` |
+| Website root shows a file list | No `index.html` or `index.htm` is in the site root. Move it to the root, or pack the site folder with nothing else next to it. Beeport removes one top folder |
+| Website not in the Files tab | Update Beeport. Older versions did not save a website to the Files tab when the gateway did not answer `GET /batches/{id}` |
 | Broken assets on a website | Use relative paths; filename case must match exactly |
 | NFT ZIP rejected | Needs top-level `images/` and `json/` folders — see [NFT collection upload](./nft-collection-upload.md) |
 

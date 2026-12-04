@@ -36,7 +36,7 @@ Use **relative** paths in HTML/CSS/JS (`href="css/style.css"`, not `/css/...`).
 
 ## Option B — ZIP or TAR archive
 
-1. Pack the site (include `index.html` at archive root).
+1. Pack the site. Put `index.html` in the archive root, or pack the site folder itself. When all files are in one top folder, Beeport removes that folder from the paths.
 2. Choose the archive as a **single file**.
 3. Check **Serve uncompressed**.
 4. Upload.
@@ -62,7 +62,8 @@ Link a domain from **Files** → **ENS** on website uploads. See [ENS integratio
 
 | Issue | Check |
 | ----- | ----- |
-| Blank root | `index.html` at archive/folder root; try URL with trailing `/` |
+| Root shows a file list | No `index.html` or `index.htm` is in the site root. Move it to the root, or pack the site folder with nothing else next to it |
+| Website not in the Files tab | Update Beeport. Older versions did not save a website to the Files tab when the gateway did not answer `GET /batches/{id}` |
 | Broken assets | Relative paths; exact filename case |
 | 404 page wrong | Add `error.html` at root |
 

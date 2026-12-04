@@ -16,8 +16,9 @@ How Beeport turns folders, ZIPs, and TARs into browsable Swarm websites. Mode-sp
 When an upload is processed for web serving (folder mode, or **Serve uncompressed** on an archive), Beeport:
 
 1. Filters system metadata (see below).
-2. Adds `index.html` if none exists in the archive root.
-3. Packages content into a Mantaray manifest and uploads with website headers (`Swarm-Index-Document`, `Swarm-Error-Document` when applicable).
+2. Removes the top folder when all files of an archive are in one folder. For example, `my-site/index.html` becomes `index.html`. "Compress" on macOS makes archives of this type. The folder picker removes the top folder in the same way.
+3. Uses `index.html` in the root as the index document. If the root has only `index.htm`, Beeport uses that file. If the root has neither file, Beeport adds a generated `index.html` that lists the files.
+4. Packages content into a Mantaray manifest and uploads with website headers (`Swarm-Index-Document`, `Swarm-Error-Document` when applicable).
 
 Root URL: `https://bzz.link/bzz/<reference>/` — individual files keep their paths under that reference.
 

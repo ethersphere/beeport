@@ -95,7 +95,8 @@ import {
   extractArchiveToEntries,
   isExtractableArchive,
   buildSwarmIndexHtml,
-  hasRootIndexHtml,
+  findRootIndexDocument,
+  stripSingleRootFolder,
 } from './FolderArchiveExtract';
 import {
   processNFTCollectionClientSide,
@@ -122,6 +123,23 @@ function getFileReferenceUrl(beeApiUrl: string, reference: string, filename?: st
     return `${base}${ref}/${encodeURIComponent(filename)}`;
   }
   return `${base}${ref}/`;
+}
+
+const FALLBACK_HISTORY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * Expiry for a new upload-history record. Uses the TTL from `GET /batches/{id}`
+ * when the gateway gave one; otherwise 30 days. This is only a first guess:
+ * the Files tab replaces it with the expiry it reads from the chain.
+ */
+function firstGuessExpiry(stampStatus: { batchTTL?: number } | null): number {
+  if (stampStatus?.batchTTL && stampStatus.batchTTL > 0) {
+    return Date.now() + stampStatus.batchTTL * 1000;
+  }
+  console.warn(
+    '[UploadHistory] /batches gave no TTL; saving with a 30-day expiry until the Files tab reads the chain'
+  );
+  return Date.now() + FALLBACK_HISTORY_TTL_MS;
 }
 
 // Update the StampInfo interface to include the additional properties
@@ -1606,9 +1624,24 @@ const SwapComponent: React.FC = () => {
         console.warn('Retrieval probe failed:', probeErr);
       }
 
-      // Stamp + history bookkeeping. Self-custody batches are hot-key–owned;
-      // Bee's `/stamps/:id` usually 404s — utilization comes from persisted
-      // issuer state (`loadStampUsage`). Batch label/TTL still use local metadata.
+      // History first, so a failure in the display work below cannot drop it.
+      // The Files tab replaces this expiry with the one it reads from the chain.
+      try {
+        saveUploadReference(
+          refHex,
+          postageBatchId,
+          Date.now() + FALLBACK_HISTORY_TTL_MS,
+          result.filename,
+          false,
+          file.size,
+          false,
+          redundancyLevel
+        );
+      } catch (err) {
+        console.warn('Failed to save upload to history:', err);
+      }
+      // Stamp display: utilization comes from the persisted issuer state
+      // (`loadStampUsage`); depth and amount from local batch metadata.
       try {
         const displayDepth = storedBatchEntry?.depth ?? depthForUpload;
         const displayBucket = storedBatchEntry?.bucketDepth ?? 16;
@@ -1641,16 +1674,6 @@ const SwapComponent: React.FC = () => {
             localUsage != null ? realUtilizationPercent : undefined,
           createdDate: formatDateEU(new Date()),
         });
-        saveUploadReference(
-          refHex,
-          postageBatchId,
-          Date.now() + 30 * 24 * 60 * 60 * 1000,
-          result.filename,
-          false,
-          file.size,
-          false,
-          redundancyLevel
-        );
       } catch (err) {
         console.warn('Self-custody post-upload bookkeeping failed:', err);
       }
@@ -1930,9 +1953,7 @@ const SwapComponent: React.FC = () => {
       // Persist successes to upload history with their own references.
       try {
         const stampStatus = await fetchStampInfo(batchIdHex, beeApiUrl);
-        const expiryDate = stampStatus
-          ? Date.now() + (stampStatus.batchTTL ?? 0) * 1000
-          : Date.now() + 30 * 24 * 60 * 60 * 1000;
+        const expiryDate = firstGuessExpiry(stampStatus);
         for (const r of result.results) {
           if (r.success && r.reference) {
             const refHex = r.reference.startsWith('0x') ? r.reference.slice(2) : r.reference;
@@ -2027,7 +2048,8 @@ const SwapComponent: React.FC = () => {
       // produced — see `FolderArchiveExtract.buildSwarmIndexHtml`.
       const paths = entries.map(e => e.path);
       const finalEntries = [...entries];
-      if (!hasRootIndexHtml(paths)) {
+      const rootIndex = findRootIndexDocument(paths);
+      if (!rootIndex) {
         const indexHtml = buildSwarmIndexHtml({ folderName, paths });
         finalEntries.unshift({
           path: 'index.html',
@@ -2049,7 +2071,7 @@ const SwapComponent: React.FC = () => {
         hotKey: derived,
         depth: depthForUpload,
         beeApiUrl,
-        website: { indexDocument: 'index.html', errorDocument: 'error.html' },
+        website: { indexDocument: rootIndex ?? 'index.html', errorDocument: 'error.html' },
         onProgress: (processed, total) => {
           const pct = Math.min(99, Math.round((processed / Math.max(total, 1)) * 100));
           setUploadProgress(pct);
@@ -2067,39 +2089,43 @@ const SwapComponent: React.FC = () => {
         : result.reference;
       console.log('[ClientSideUpload] chunk transport:', result.uploadTransport ?? 'http');
 
+      // The upload succeeded, so the history record must not depend on the
+      // gateway answering `/batches` (slow, not proxied, or not indexed yet).
+      // The expiry here is only a first guess: the Files tab reads the real
+      // one from the chain when it opens.
+      const stampStatus = await fetchStampInfo(batchIdHex, beeApiUrl);
       try {
-        const stampStatus = await fetchStampInfo(batchIdHex, beeApiUrl);
-        if (stampStatus) {
-          const totalSizeString =
-            STORAGE_OPTIONS.find(o => o.depth === stampStatus.depth)?.size ??
-            `depth ${stampStatus.depth}`;
-          const realUtilizationPercent = stampUtilizationPercent(stampStatus);
-          setUploadStampInfo({
-            ...stampStatus,
-            totalSize: totalSizeString,
-            usedSize: `${realUtilizationPercent.toFixed(1)}%`,
-            remainingSize: `${(100 - realUtilizationPercent).toFixed(1)}%`,
-            utilizationPercent: realUtilizationPercent,
-            createdDate: formatDateEU(new Date()),
-          });
-          const totalBytes = entries.reduce(
-            (s, e) => s + (e.data instanceof File ? e.data.size : e.data.length),
-            0
-          );
-          const expiryDate = Date.now() + (stampStatus.batchTTL ?? 0) * 1000;
-          saveUploadReference(
-            refHex,
-            postageBatchId,
-            expiryDate,
-            folderName,
-            true, // isWebpageUpload — folder/website uploads serve via index.html
-            totalBytes,
-            true, // isFolderUpload — flagged so the history UI shows the folder icon
-            redundancyLevel
-          );
-        }
+        const totalBytes = entries.reduce(
+          (s, e) => s + (e.data instanceof File ? e.data.size : e.data.length),
+          0
+        );
+        const expiryDate = firstGuessExpiry(stampStatus);
+        saveUploadReference(
+          refHex,
+          postageBatchId,
+          expiryDate,
+          folderName,
+          true, // isWebpageUpload — folder/website uploads serve via index.html
+          totalBytes,
+          true, // isFolderUpload — flagged so the history UI shows the folder icon
+          redundancyLevel
+        );
       } catch (err) {
-        console.warn('Failed to fetch stamp info post-folder upload:', err);
+        console.warn('Failed to save folder upload to history:', err);
+      }
+      if (stampStatus) {
+        const totalSizeString =
+          STORAGE_OPTIONS.find(o => o.depth === stampStatus.depth)?.size ??
+          `depth ${stampStatus.depth}`;
+        const realUtilizationPercent = stampUtilizationPercent(stampStatus);
+        setUploadStampInfo({
+          ...stampStatus,
+          totalSize: totalSizeString,
+          usedSize: `${realUtilizationPercent.toFixed(1)}%`,
+          remainingSize: `${(100 - realUtilizationPercent).toFixed(1)}%`,
+          utilizationPercent: realUtilizationPercent,
+          createdDate: formatDateEU(new Date()),
+        });
       }
 
       setStatusMessage({
@@ -2107,7 +2133,8 @@ const SwapComponent: React.FC = () => {
         message: `Upload Successful. Reference: ${refHex.slice(0, 6)}...${refHex.slice(-4)}`,
         isSuccess: true,
         reference: refHex,
-        filename: 'index.html', // root resolves to the index doc by default
+        // No filename: link to the root `/bzz/<ref>/`, which serves the index
+        // document. This is the link to share, and the Files tab uses it too.
       });
       setUploadStep('complete');
       setSelectedDays(null);
@@ -2195,9 +2222,7 @@ const SwapComponent: React.FC = () => {
       // render the folder icon.
       try {
         const stampStatus = await fetchStampInfo(batchIdHex, beeApiUrl);
-        const expiryDate = stampStatus
-          ? Date.now() + (stampStatus.batchTTL ?? 0) * 1000
-          : Date.now() + 30 * 24 * 60 * 60 * 1000;
+        const expiryDate = firstGuessExpiry(stampStatus);
         const imagesRefHex = result.imagesReference.startsWith('0x')
           ? result.imagesReference.slice(2)
           : result.imagesReference;
@@ -2318,8 +2343,10 @@ const SwapComponent: React.FC = () => {
           throw new Error('Archive contained no uploadable files');
         }
         const folderName = selectedFile.name.replace(/\.(zip|tar|tar\.gz|tgz|gz)$/i, '');
+        // A ZIP of a folder keeps the folder as the top level. Serve its
+        // contents at the root, as the folder picker does.
         return handleSelfCustodyCollectionUpload(
-          archiveEntries.map(e => ({ path: e.path, data: e.data })),
+          stripSingleRootFolder(archiveEntries).map(e => ({ path: e.path, data: e.data })),
           folderName
         );
       } catch (err) {

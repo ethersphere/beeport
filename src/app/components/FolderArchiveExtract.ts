@@ -311,11 +311,33 @@ ${fileListHtml}
 }
 
 /**
- * True if any path in the list looks like a root index document.
+ * The root index document in the list: `index.html`, else `index.htm`, else
+ * null. The manifest's `website-index-document` must name this exact file, or
+ * the root URL gives 404.
  */
-export function hasRootIndexHtml(paths: string[]): boolean {
-  return paths.some(p => {
-    const n = normalisePath(p);
-    return n === 'index.html' || n === 'index.htm';
+export function findRootIndexDocument(paths: string[]): 'index.html' | 'index.htm' | null {
+  const names = new Set(paths.map(normalisePath));
+  if (names.has('index.html')) return 'index.html';
+  if (names.has('index.htm')) return 'index.htm';
+  return null;
+}
+
+/**
+ * When every entry sits inside one top-level folder, remove that folder from
+ * the paths: `my-site/index.html` becomes `index.html`. "Compress" on macOS
+ * and most ZIP tools make archives like this from a folder. Without this, the
+ * site is only at `/bzz/<ref>/my-site/` and the root shows a file list. The
+ * folder picker removes the top folder the same way. Archives with a file at
+ * the root, or with more than one top-level folder, stay unchanged.
+ */
+export function stripSingleRootFolder<T extends { path: string }>(entries: T[]): T[] {
+  if (entries.length === 0) return entries;
+  const top = normalisePath(entries[0].path).split('/')[0];
+  const prefix = `${top}/`;
+  const allInside = entries.every(e => {
+    const p = normalisePath(e.path);
+    return p.startsWith(prefix) && p.length > prefix.length;
   });
+  if (!allInside) return entries;
+  return entries.map(e => ({ ...e, path: normalisePath(e.path).slice(prefix.length) }));
 }
