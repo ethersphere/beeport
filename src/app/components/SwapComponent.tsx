@@ -3027,13 +3027,13 @@ const SwapComponent: React.FC = () => {
                   </div>
                 )}
 
-                <div className={styles.uploadWarning}>
+                <div className={styles.uploadWarning} data-dropdown-ceiling>
                   Warning! Uploaded data cannot be deleted - it will be removed once the storage
                   has expired. Uploaded data exists publicly in the network - anyone who knows
                   the reference can access it.
                 </div>
                 {isNewStampCreated && (
-                  <div className={styles.uploadWarning}>
+                  <div className={styles.uploadWarning} data-dropdown-ceiling>
                     ⏱️ New storage created: It takes around up to 2 minutes before it becomes
                     accessible on the network.
                   </div>
@@ -3045,6 +3045,7 @@ const SwapComponent: React.FC = () => {
                 {statusMessage.isError && statusMessage.step === 'Error' && (
                   <div
                     className={`${styles.healthBanner} ${styles.healthBannerWarn}`}
+                    data-dropdown-ceiling
                   >
                     <span className={styles.healthBannerTitle}>
                       ⚠️ {statusMessage.message}
