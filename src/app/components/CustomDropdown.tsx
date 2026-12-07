@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import styles from './css/CustomDropdown.module.css';
 
 export interface DropdownOption {
@@ -7,6 +7,17 @@ export interface DropdownOption {
   icon?: string;
   description?: string;
 }
+
+/** Gap between the button and the list (matches the CSS margin). */
+const MENU_GAP_PX = 4;
+/** Room kept free between the list and the window edge. */
+const VIEWPORT_MARGIN_PX = 12;
+/** Height of the search box above the options, when it shows. */
+const SEARCH_BOX_PX = 56;
+/** The list never gets shorter than this; the page scrolls for the rest. */
+const MIN_LIST_PX = 120;
+/** The list never gets taller than this, even on a tall window. */
+const MAX_LIST_PX = 320;
 
 interface CustomDropdownProps {
   options: DropdownOption[];
@@ -33,7 +44,39 @@ const CustomDropdown: React.FC<CustomDropdownProps> = ({
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [menuLayout, setMenuLayout] = useState({ openUp: false, listMaxHeight: 220 });
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const showSearch = searchable && options.length > 5;
+
+  // Fit the open list into the window: open it below the button, or above it
+  // when there is more room above, and limit its height to that room. The
+  // options then scroll inside the list on any window height.
+  const measureMenu = useCallback(() => {
+    const el = dropdownRef.current;
+    if (!el || typeof window === 'undefined') return;
+    const rect = el.getBoundingClientRect();
+    const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
+    const extra = MENU_GAP_PX + VIEWPORT_MARGIN_PX + (showSearch ? SEARCH_BOX_PX : 0);
+    const below = viewportHeight - rect.bottom - extra;
+    const above = rect.top - extra;
+    const openUp = below < MAX_LIST_PX && above > below;
+    const room = openUp ? above : below;
+    setMenuLayout({
+      openUp,
+      listMaxHeight: Math.max(MIN_LIST_PX, Math.min(MAX_LIST_PX, Math.floor(room))),
+    });
+  }, [showSearch]);
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    measureMenu();
+    window.addEventListener('resize', measureMenu);
+    window.visualViewport?.addEventListener('resize', measureMenu);
+    return () => {
+      window.removeEventListener('resize', measureMenu);
+      window.visualViewport?.removeEventListener('resize', measureMenu);
+    };
+  }, [isOpen, measureMenu]);
 
   // Filter options based on search term
   const filteredOptions = options.filter(option =>
@@ -124,8 +167,8 @@ const CustomDropdown: React.FC<CustomDropdownProps> = ({
       </div>
 
       {isOpen && !disabled && !isLoading && (
-        <div className={styles.dropdown}>
-          {searchable && options.length > 5 && (
+        <div className={`${styles.dropdown} ${menuLayout.openUp ? styles.dropdownUp : ''}`}>
+          {showSearch && (
             <div className={styles.searchContainer}>
               <input
                 type="text"
@@ -138,7 +181,7 @@ const CustomDropdown: React.FC<CustomDropdownProps> = ({
             </div>
           )}
 
-          <div className={styles.optionsContainer}>
+          <div className={styles.optionsContainer} style={{ maxHeight: menuLayout.listMaxHeight }}>
             {filteredOptions.length > 0 ? (
               filteredOptions.map(option => (
                 <div
