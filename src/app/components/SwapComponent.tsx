@@ -3247,7 +3247,7 @@ const SwapComponent: React.FC = () => {
                           Erasure Coding
                           <span
                             className={styles.tooltip}
-                            title="Erasure coding provides data protection against loss. Higher levels use more storage space but offer better protection against chunk unavailability."
+                            title="Adds backup data so your file still opens if part of it gets lost on the network. A higher level protects more, but uses more of your storage. Small files use more extra storage than shown."
                           >
                             ?
                           </span>
