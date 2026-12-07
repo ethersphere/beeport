@@ -361,19 +361,30 @@ async function readSocPayloadAt(
 }
 
 /**
- * Bee's `500 read chunk failed` for a chunk that recent lookups did not find.
+ * Bee's answer for a chunk that recent lookups did not find.
  * Bee skips each peer that failed to return a chunk for one minute
  * (`pkg/retrieval`: `skiplistDur`). After about three failed reads of the same
- * address no peer is left, and Bee answers 500 with this message instead of
- * 404 until the address has been left alone for a minute. Every backup
- * lookup reads "the next index", which does not exist yet, so this answer is
- * normal. Matched on the exact JSON message so a proxy error page is not
- * mistaken for it.
+ * address no peer is left, and Bee answers with an error instead of 404 until
+ * the address has been left alone for a minute. Every backup lookup reads
+ * "the next index", which does not exist yet, so this answer is normal.
+ *
+ * Bee up to 2.8.3 answers `500 read chunk failed`. Bee 2.8.4 answers
+ * `503 chunk could not be retrieved because no usable peer was available`
+ * (`topology.ErrNotFound`), and keeps 500 for other read errors.
+ * Matched on the exact JSON message so a proxy error page is not mistaken
+ * for it.
  */
+const NO_PEER_LEFT_ANSWERS: ReadonlyArray<{ status: number; message: string }> = [
+  { status: 500, message: 'read chunk failed' },
+  { status: 503, message: 'chunk could not be retrieved because no usable peer was available' },
+];
+
 function isNoPeerLeft(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const e = err as { status?: unknown; responseBody?: unknown; response?: { status?: unknown } };
-  if ((e.status ?? e.response?.status) !== 500) return false;
+  const status = e.status ?? e.response?.status;
+  const candidates = NO_PEER_LEFT_ANSWERS.filter(a => a.status === status);
+  if (candidates.length === 0) return false;
   let body = e.responseBody;
   try {
     if (body instanceof ArrayBuffer) body = new Uint8Array(body);
@@ -382,7 +393,8 @@ function isNoPeerLeft(err: unknown): boolean {
   } catch {
     return false;
   }
-  return (body as { message?: unknown } | null)?.message === 'read chunk failed';
+  const message = (body as { message?: unknown } | null)?.message;
+  return candidates.some(a => a.message === message);
 }
 
 /** Waits between retries of a backup chunk read that failed transiently. */
@@ -416,7 +428,8 @@ function isTransientReadError(err: unknown): boolean {
  *    answer is confirmed with a second, fresh read of both indexes, because a
  *    wrong answer there restores old counters.
  * A re-read asks peers that the first read did not try. When no peer is left,
- * Bee answers 500 for a minute; {@link isNoPeerLeft} reads that as a miss.
+ * Bee answers 500 (503 from Bee 2.8.4) for a minute; {@link isNoPeerLeft}
+ * reads that as a miss.
  *
  * Up to date with a hint costs one round of two parallel probes that miss
  * (about 1 s on the gateway).

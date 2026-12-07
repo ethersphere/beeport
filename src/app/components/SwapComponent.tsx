@@ -1809,6 +1809,18 @@ const SwapComponent: React.FC = () => {
     const raw = err instanceof Error ? err.message : String(err);
     const lower = raw.toLowerCase();
 
+    // Bee 2.8.4+ refuses a write (POST /chunks, POST /soc) from a page on
+    // another origin, unless the gateway's Bee lists that origin (or `*`) in
+    // `cors-allowed-origins`. Retrying cannot help, so say who must act.
+    if (lower.includes('cross origin request not allowed')) {
+      const site = typeof window !== 'undefined' ? window.location.origin : 'this site';
+      return {
+        message: 'The Bee gateway refuses uploads from this site',
+        warning: `The gateway answered 403 "cross origin request not allowed". Bee 2.8.4 and newer refuse uploads from a website on another address than the gateway, unless the gateway lists the website in the cors-allowed-origins setting of Bee. The upload stopped. Use a gateway that allows ${site}, or ask the gateway operator to add it.`,
+        detail: raw,
+      };
+    }
+
     // Raised BEFORE any chunk is sent (newer backup found but unreadable), so
     // the file is NOT on the network yet — do not use the "already uploaded" text.
     if (err instanceof StorageExpiredError) {

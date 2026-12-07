@@ -30,6 +30,9 @@ For Beeport to talk to your node from a browser you need three things:
    `/health`, `/chainstate`, and `/batches/*`. The
    uploads send two request headers: `content-type` and
    `swarm-postage-stamp`.
+4. **Bee 2.8.4 and newer:** set `cors-allowed-origins` in Bee, or Bee refuses
+   uploads from other origins. See
+   [Bee 2.8.4 and newer: writes from other origins](#bee-284-and-newer-writes-from-other-origins).
 
 Nginx + the local Bee node on `127.0.0.1:1633` is the recommended stack. If
 your platform already gives you HTTPS + CORS (e.g. Cloudflare in front of a
@@ -115,6 +118,15 @@ server {
             return 204;
         }
 
+        # Bee 2.8.4+ with `cors-allowed-origins` also sends CORS headers.
+        # Keep only the nginx headers: a header that comes two times makes
+        # the browser refuse the answer.
+        proxy_hide_header  Access-Control-Allow-Origin;
+        proxy_hide_header  Access-Control-Allow-Credentials;
+        proxy_hide_header  Access-Control-Allow-Headers;
+        proxy_hide_header  Access-Control-Allow-Methods;
+        proxy_hide_header  Access-Control-Max-Age;
+
         proxy_pass         http://127.0.0.1:1633;
         proxy_http_version 1.1;
         # WebSocket upgrade for /chunks/stream (see "WebSocket chunk stream" below).
@@ -139,14 +151,43 @@ Apply with:
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
+## Bee 2.8.4 and newer: writes from other origins
+
+A write is a `POST`, `PUT`, `PATCH`, or `DELETE` request. Bee 2.8.4 and newer refuse a write that a browser sends from a page on another origin. Bee then answers `403` with the message `cross origin request not allowed`. Bee does not apply this check to reads (`GET`, `HEAD`) or to a preflight. A preflight is the `OPTIONS` request that a browser sends first, to ask if the real request is allowed.
+
+All uploads of the app are writes: `POST /chunks` and `POST /soc`. The check applies when the app and the gateway have different origins. For example, the app on `beeport.eth.limo` or on a `*.bzz.link` address sends its uploads to another host. The check does not apply to an app on the same origin as the gateway.
+
+Bee reads only its own setting `cors-allowed-origins` for this check. The CORS headers that nginx adds do not change it. Do these steps together with the Bee upgrade:
+
+1. Set `cors-allowed-origins` to `*` in the Bee configuration. Use one of these forms:
+   - configuration file: `cors-allowed-origins: ["*"]`
+   - command line: `--cors-allowed-origins="*"`
+   - environment: `BEE_CORS_ALLOWED_ORIGINS=*`
+
+   Bee compares exact origins only, so a list cannot allow all `*.bzz.link` addresses. The `map $http_origin` block in nginx stays the list of allowed origins for browsers. Each upload request sends custom headers, so the browser sends a preflight first, and nginx answers it.
+2. Hide the CORS headers of Bee in nginx. With `cors-allowed-origins` set, Bee also sends `Access-Control-Allow-*` headers. The nginx example above has the `proxy_hide_header` lines for this.
+3. Test a write from another origin. Replace the host and the origin with your values:
+
+   ```bash
+   curl -i -X POST 'https://beeport.xyz/chunks' \
+     -H 'Origin: https://beeport.eth.limo' \
+     -H 'Sec-Fetch-Site: cross-site' \
+     -H 'content-type: application/octet-stream' \
+     --data-binary 'test'
+   ```
+
+   The answer must not be `403 cross origin request not allowed`. Bee answers `400`, because the request has no postage stamp. The answer must have one `Access-Control-Allow-Origin` header, not two.
+
+If the gateway refuses uploads, the app shows "The Bee gateway refuses uploads from this site".
+
 ## WebSocket chunk stream (faster large uploads)
 
 The app sends files of 50 MB or more over WebSocket. A WebSocket is a connection that stays open. Each connection carries a stream of chunks to `/chunks/stream` on the Bee node. The app opens up to 32 connections at the same time. Each connection can have 16 chunks without an answer.
 
 The server must allow this. Check each item:
 
-1. **Bee version.** Use Bee 2.8.1 or later.
-2. **Upgrade headers.** The nginx example above passes `Upgrade` and `Connection`. Without them, the connection fails and the app uses HTTP.
+1. **Bee version.** Use Bee 2.8.1 or later. Bee 2.8.4 changed the stream protocol. The app supports both protocols. It asks for the new protocol (`bee-chunk-stream-v1`) in the `Sec-WebSocket-Protocol` header. This header names the message format that the client wants to use on the connection. If the node does not select it, the app uses the old protocol.
+2. **Upgrade headers.** The nginx example above passes `Upgrade` and `Connection`. Without them, the connection fails and the app uses HTTP. nginx also passes `Sec-WebSocket-Protocol` by default. Do not remove this header in a proxy or a CDN.
 3. **Timeouts.** Set `proxy_read_timeout` and `proxy_send_timeout` to `3600s`. A large upload keeps a connection open for a long time.
 4. **Connection limits.** Do not set `limit_conn` below 40 for one client address. One browser tab opens up to 32 connections.
 5. **File descriptors.** nginx uses two connections for each WebSocket: one to the browser and one to Bee. Set `worker_connections` and `worker_rlimit_nofile` for the number of tabs that upload at the same time, multiplied by 64.
