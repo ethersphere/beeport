@@ -3224,10 +3224,10 @@ const SwapComponent: React.FC = () => {
                         </div>
                         {!exceedsMaximumUploadSize() && hasVeryLargeFiles() && (
                           <div className={styles.largeFileWarning}>
-                            ⚠️ Large file detected ({'>'}2GB). Self-custody upload chunks +
-                            stamps locally — keep this tab open and your wallet unlocked
-                            throughout. Aborting in the middle is safe (the chunks are
-                            idempotent), but the upload won&apos;t resume from where it stopped.
+                            ⚠️ Large file (over 2 GB). The upload runs in this tab: keep it open
+                            and do not let the computer sleep. If the upload stops, upload the
+                            same file to the same storage again in this browser. Parts that were
+                            already sent are skipped and use no extra storage.
                           </div>
                         )}
                         {exceedsMaximumUploadSize() && (
