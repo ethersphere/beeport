@@ -26,13 +26,17 @@ If the counters look wrong, enable **Advanced mode** in Settings. Then use **Res
 
 Storage is rented for a fixed time. When the paid time runs out, the Postage Stamp contract removes the batch. The network then deletes the files over time. The app reads each storage from the contract. It hides expired storage in the storage list. It also refuses uploads and top-ups to expired storage. Buy new storage to upload again.
 
-### "Could not verify this storage's saved state on Swarm" / `500 read chunk failed`
+### "Could not verify this storage's saved state on Swarm" / `500 read chunk failed` / `503`
 
 When you buy storage, and after each upload, the app saves the state of the storage to Swarm. The state is a set of counters that show which parts of the storage are in use. Another browser with the same wallet reads this saved state before it uploads. The app also reads it when you unlock the hot key, and when you click the sync button (🔄) below the storage list. The hot key is the key that signs your uploads. One wallet signature unlocks it.
 
-Bee answers 404 when it cannot find a chunk. Bee also remembers each peer (another Bee node) that did not return a chunk. Bee does not ask that peer again for one minute. After about three failed reads of the same address, no peer is left. Bee then answers `500 read chunk failed` for that address until the address gets no reads for one minute.
+Bee answers 404 when it cannot find a chunk. Bee also remembers each peer (another Bee node) that did not return a chunk. Bee does not ask that peer again for one minute. After about three failed reads of the same address, no peer is left. Bee then answers with an error for that address until the address gets no reads for one minute. Bee up to 2.8.3 answers `500 read chunk failed`. Bee 2.8.4 and newer answer `503 chunk could not be retrieved because no usable peer was available`.
 
-The app reads this answer as "not found". Older versions of the app stopped the upload. If another browser says that no saved state exists, open the storage list in the browser that bought or used the storage. Click the sync button (🔄) there. That browser then saves the state to Swarm.
+The app reads both answers as "not found". Older versions of the app stopped the upload. If another browser says that no saved state exists, open the storage list in the browser that bought or used the storage. Click the sync button (🔄) there. That browser then saves the state to Swarm.
+
+### "The Bee gateway refuses uploads from this site" / `403 cross origin request not allowed`
+
+Bee 2.8.4 and newer refuse uploads from a website on another origin than the gateway. An origin is the scheme and the host of a page, for example `https://beeport.eth.limo`. The gateway must allow the origin of the app in the Bee setting `cors-allowed-origins`. A retry does not help. Use a gateway that allows the site, or ask the gateway operator to change the setting. See [Self-hosting a Bee gateway](./self-hosting-bee-gateway.md#bee-284-and-newer-writes-from-other-origins).
 
 ### "Bee doesn't recognize this batch"
 
@@ -99,9 +103,11 @@ Keep the tab open and focused (background tabs get throttled). For multi-GB file
 | ---- | ------------ | ---------- |
 | 400 | Fresh batch not indexed yet, invalid stamp, or bucket collision | Wait for the readiness probe / retry; check stamp state |
 | 404 | Batch or reference unknown to this gateway | Verify the batch ID / reference; try another gateway |
+| 403 `cross origin request not allowed` | Bee 2.8.4+ refuses uploads from this origin | The gateway must set `cors-allowed-origins` in Bee |
 | 413 | Body too large for the edge proxy | Gateway config (`client_max_body_size`) — chunks are 4 KB, so this usually means a misrouted request |
 | 429 | Rate limited | Wait and retry |
-| 500 `read chunk failed` | Recent reads did not find the chunk, and Bee has no peer left to ask | Normal for a chunk that does not exist. It changes back to 404 one minute after the last read |
+| 500 `read chunk failed` | Bee up to 2.8.3: recent reads did not find the chunk, and Bee has no peer left to ask | Normal for a chunk that does not exist. It changes back to 404 one minute after the last read |
+| 503 `chunk could not be retrieved because no usable peer was available` | Bee 2.8.4+: the same case as the 500 above | Normal for a chunk that does not exist. It changes back to 404 one minute after the last read |
 | 5xx | Gateway problem | Retry later or switch gateways |
 
 ## Reporting an issue

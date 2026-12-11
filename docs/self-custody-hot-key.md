@@ -333,7 +333,9 @@ The app protects the state in two ways. It restores the state from Swarm before 
    Bee does not ask a peer (another Bee node) again for one minute after
    the peer did not return a chunk. After about three reads of a missing
    address, no peer is left. Bee then answers `500 read chunk failed`
-   instead of 404. The app reads that answer as a miss.
+   instead of 404. Bee 2.8.4 and newer answer `503` with the message
+   `chunk could not be retrieved because no usable peer was available`.
+   The app reads both answers as a miss.
 
    **Before each save**, the app checks that the next number is free. If
    another device used it, the app merges that backup into its own

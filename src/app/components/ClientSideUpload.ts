@@ -53,6 +53,7 @@ import {
   STREAM_IN_FLIGHT_PER_SOCKET,
   type StampSignerPool,
   type ChunkUploadTransport,
+  type ChunkUploadOptions,
 } from './FastPresignedStamp';
 
 export type UploadTransportListener = (
@@ -1020,6 +1021,7 @@ async function uploadFileClientSideUnlocked(
         await uploadChunkViaTransport(uploadSession, beeApiUrl, chunkBytes, envelope, {
           abortSignal,
           timeoutMs: CHUNK_HTTP_TIMEOUT_MS,
+          address: chunk.hash(),
         });
         chunksUploaded++;
         // Record the address only after Bee has accepted the chunk; we never
@@ -1177,6 +1179,7 @@ async function uploadFileClientSideUnlocked(
         queue.capacity = streamConc * 2;
       }
       mark('using WebSocket /chunks/stream', {
+        protocol: uploadSession.streamProtocol,
         liveSockets: uploadSession.streamSocketCount,
         targetSockets: uploadSession.targetStreamSocketCount,
         queueConc: queue.concurrency,
@@ -1606,7 +1609,7 @@ async function uploadChunkViaTransport(
   beeApiUrl: string,
   chunkBytes: Uint8Array,
   envelope: EnvelopeWithBatchId,
-  opts: { abortSignal?: AbortSignal; timeoutMs: number }
+  opts: ChunkUploadOptions
 ): Promise<void> {
   if (session) {
     return session.upload(chunkBytes, envelope, opts);
@@ -1635,6 +1638,7 @@ async function uploadOneChunk(
       await uploadChunkViaTransport(uploadSession, beeApiUrl, data, envelope, {
         abortSignal,
         timeoutMs: CHUNK_HTTP_TIMEOUT_MS,
+        address: chunk.hash(),
       });
       return;
     } catch (err) {
@@ -2319,6 +2323,7 @@ async function createUploadContext(opts: {
         await uploadChunkViaTransport(ctx.uploadSession, ctx.beeApiUrl, chunkBytes, envelope, {
           abortSignal: ctx.abortSignal,
           timeoutMs: CHUNK_HTTP_TIMEOUT_MS,
+          address: chunk.hash(),
         });
         ctx.chunksUploaded++;
         rememberStampedAddress(ctx.stampedAddrs, ctx.addrBatcher, addrHex);
