@@ -54,6 +54,30 @@ See [Client-side chunk pipeline](./client-side-chunk-pipeline.md).
 
 Both Bee and nginx are adding CORS headers. Uploads may still work and files still open by direct navigation, but `fetch` probes fail. Fix the gateway so only one layer emits CORS — see [Self-hosting a Bee gateway](./self-hosting-bee-gateway.md).
 
+### A custom or local Bee node does not connect (CORS)
+
+A browser lets a site read answers from a server on a different address only if that server allows it. The server gives this permission through CORS (Cross-Origin Resource Sharing) headers. A new Bee node does not allow other sites by default. Thus Beeport cannot use it.
+
+Settings checks the node when you turn on **Custom Node** or change its URL. The line below the URL shows the result:
+
+- "Connected": the browser can use the node.
+- "Its CORS setting blocks this site": the node answers, but Bee does not allow the Beeport site.
+- "Cannot reach the node": Bee does not run, the URL is wrong, or the browser blocks the address.
+
+To allow the Beeport site, do these steps:
+
+1. Open the Bee config file.
+2. Add the Beeport site address, for example `cors-allowed-origins: ["https://v2.beeport.xyz"]`. You can also start Bee with `--cors-allowed-origins`.
+3. Make sure that the address matches the site exactly, with no `/` at the end.
+4. Restart Bee.
+5. Click **Check again** in Settings.
+
+Newer Bee versions also refuse uploads (`403 cross origin request not allowed`) from a site that is not in this list.
+
+For a node on the same computer, use `http://localhost:1633` or `http://127.0.0.1:1633`. The browser blocks other `http://` addresses from an https site. The browser can also ask to let the site use devices on your local network. Allow it.
+
+Beeport saves the **Custom Node**, **Custom RPC** and **Custom slippage** settings in the browser. They stay after a page load, for example after you click **Top Up** on a storage card.
+
 ### Upload stalls or times out
 
 Keep the tab open and focused (background tabs get throttled). For multi-GB files use a stable connection; progress can look stuck while large chunk batches drain.
