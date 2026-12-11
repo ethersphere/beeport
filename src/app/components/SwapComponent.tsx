@@ -21,6 +21,8 @@ import {
   TIME_OPTIONS,
   DEFAULT_BEE_API_URL,
   DEFAULT_SLIPPAGE,
+  MIN_SLIPPAGE_PERCENT,
+  MAX_SLIPPAGE_PERCENT,
   MIN_TOKEN_BALANCE_USD,
   LIFI_API_KEY,
   FILE_SIZE_CONFIG,
@@ -105,6 +107,7 @@ import {
 import { generateAndUpdateNonce, formatDateEU } from './utils';
 import { useTokenManagement } from './TokenUtils';
 import { useBeeNodeHealth } from './BeeNodeHealth';
+import { useSavedOption, isString, isFiniteNumber } from './useSavedOption';
 
 // Self-custody success page may show a download/open link for any single
 // uploaded file regardless of extension; "archive-aware" URL construction is
@@ -124,6 +127,10 @@ function getFileReferenceUrl(beeApiUrl: string, reference: string, filename?: st
   }
   return `${base}${ref}/`;
 }
+
+/** A saved custom slippage is used only when it is inside the allowed range. */
+const isSlippagePercent = (v: unknown): v is number =>
+  isFiniteNumber(v) && v >= MIN_SLIPPAGE_PERCENT && v <= MAX_SLIPPAGE_PERCENT;
 
 const FALLBACK_HISTORY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -289,7 +296,14 @@ const SwapComponent: React.FC = () => {
     resetTokens,
   } = useTokenManagement(address, isConnected);
 
-  const [beeApiUrl, setBeeApiUrl] = useState<string>(DEFAULT_BEE_API_URL);
+  // Custom node, custom RPC and custom slippage are saved in this browser, so
+  // they survive a page load (the storage-card "Top Up" button does one).
+  const {
+    enabled: isCustomNode,
+    setEnabled: setIsCustomNode,
+    value: beeApiUrl,
+    setValue: setBeeApiUrl,
+  } = useSavedOption('beeport.customNode', DEFAULT_BEE_API_URL, isString);
 
   // Pre-upload Bee gateway health probe. We only poll while the upload UI is
   // visible (`uploadStep === 'ready'`). During an active upload the chunk POSTs
@@ -312,10 +326,12 @@ const SwapComponent: React.FC = () => {
 
   const [swarmConfig, setSwarmConfig] = useState(DEFAULT_SWARM_CONFIG);
 
-  const [isCustomNode, setIsCustomNode] = useState(false);
-
-  const [useCustomSlippage, setUseCustomSlippage] = useState(false);
-  const [customSlippagePercent, setCustomSlippagePercent] = useState(DEFAULT_SLIPPAGE);
+  const {
+    enabled: useCustomSlippage,
+    setEnabled: setUseCustomSlippage,
+    value: customSlippagePercent,
+    setValue: setCustomSlippagePercent,
+  } = useSavedOption('beeport.customSlippage', DEFAULT_SLIPPAGE, isSlippagePercent);
 
   const [showUploadHistory, setShowUploadHistory] = useState(false);
 
@@ -407,8 +423,12 @@ const SwapComponent: React.FC = () => {
     }
   }, []);
 
-  const [isCustomRpc, setIsCustomRpc] = useState(false);
-  const [customRpcUrl, setCustomRpcUrl] = useState<string>('');
+  const {
+    enabled: isCustomRpc,
+    setEnabled: setIsCustomRpc,
+    value: customRpcUrl,
+    setValue: setCustomRpcUrl,
+  } = useSavedOption('beeport.customRpc', '', isString);
 
   // Watch for changes to custom RPC URL settings and update global setting
   useEffect(() => {
