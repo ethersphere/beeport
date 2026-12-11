@@ -103,10 +103,18 @@
   background-color: #161b22;
   border: 1px solid #30363d;
   border-radius: 8px;
-  max-height: 280px;
   overflow: hidden;
-  z-index: 100;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  z-index: 1100;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+/* Opens above the button when there is more room above (see measureMenu). */
+.dropdownUp {
+  top: auto;
+  bottom: 100%;
+  margin-top: 0;
+  margin-bottom: 4px;
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.45);
 }
 
 .searchContainer {
@@ -137,8 +145,10 @@
 }
 
 .optionsContainer {
+  /* Default only: CustomDropdown sets the height that fits the window. */
   max-height: 220px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: #30363d #161b22;
 }
