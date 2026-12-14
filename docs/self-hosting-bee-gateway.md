@@ -157,6 +157,8 @@ A write is a `POST`, `PUT`, `PATCH`, or `DELETE` request. Bee 2.8.4 and newer re
 
 All uploads of the app are writes: `POST /chunks` and `POST /soc`. The check applies when the app and the gateway have different origins. For example, the app on `beeport.eth.limo` or on a `*.bzz.link` address sends its uploads to another host. The check does not apply to an app on the same origin as the gateway.
 
+Bee uses the same origin list for the WebSocket handshake of `/chunks/stream`. When the origin is not in the list, Bee refuses the handshake with `403`. The app then uses HTTP, and Bee refuses those uploads too.
+
 Bee reads only its own setting `cors-allowed-origins` for this check. The CORS headers that nginx adds do not change it. Do these steps together with the Bee upgrade:
 
 1. Set `cors-allowed-origins` to `*` in the Bee configuration. Use one of these forms:
@@ -164,7 +166,7 @@ Bee reads only its own setting `cors-allowed-origins` for this check. The CORS h
    - command line: `--cors-allowed-origins="*"`
    - environment: `BEE_CORS_ALLOWED_ORIGINS=*`
 
-   Bee compares exact origins only, so a list cannot allow all `*.bzz.link` addresses. The `map $http_origin` block in nginx stays the list of allowed origins for browsers. Each upload request sends custom headers, so the browser sends a preflight first, and nginx answers it.
+   You can also list exact origins, for example `cors-allowed-origins: ["https://v2.beeport.xyz"]`. Then the app works only on the listed sites. Bee compares exact origins only, so a list cannot allow all `*.bzz.link` addresses. The `map $http_origin` block in nginx stays the list of allowed origins for browsers. Each upload request sends custom headers, so the browser sends a preflight first, and nginx answers it.
 2. Hide the CORS headers of Bee in nginx. With `cors-allowed-origins` set, Bee also sends `Access-Control-Allow-*` headers. The nginx example above has the `proxy_hide_header` lines for this.
 3. Test a write from another origin. Replace the host and the origin with your values:
 
