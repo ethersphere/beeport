@@ -36,6 +36,13 @@ export const BEE_GATEWAY_URL =
   process.env.NEXT_PUBLIC_BEE_GATEWAY_URL ||
   (isProductionDomain ? 'https://bzz.link/bzz/' : 'https://beeport.xyz/bzz/');
 
+// V1 no longer sells new storage: new purchases go to Beeport V2.
+// Storage bought earlier still works here: uploads and top-ups.
+export const V1_NEW_PURCHASES_DISABLED = true;
+
+export const BEEPORT_V2_URL =
+  process.env.NEXT_PUBLIC_BEEPORT_V2_URL || 'https://beeport.ethswarm.org/';
+
 export const ENS_SUBGRAPH_URL =
   'https://gateway.thegraph.com/api/subgraphs/id/5XqPmWe6gjyrJtFn9cLy237i4cWw2j9HcUJEXsP5qGtH';
 
