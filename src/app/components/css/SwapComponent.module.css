@@ -197,7 +197,14 @@
   background-color: rgba(0, 0, 0, 0.8);
   display: flex;
   justify-content: center;
-  align-items: center;
+  /* A dialog taller than the window scrolls. `margin: auto` on the dialog
+     centers it when it fits and keeps its top visible when it does not
+     (`align-items: center` would cut off the top). */
+  align-items: flex-start;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 0;
+  box-sizing: border-box;
   /* Above fixed chrome (PriceTracker, disclaimer dialog, etc. use ~1000). */
   z-index: 50000;
 }
@@ -205,6 +212,7 @@
 .statusBox {
   position: relative;
   z-index: 1;
+  margin: auto;
   width: 90%;
   max-width: 500px;
   background-color: #0f131a;
