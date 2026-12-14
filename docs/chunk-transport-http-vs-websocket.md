@@ -8,14 +8,35 @@ Related code: `FastPresignedStamp.ts` (`PresignedChunkUploadSession`, `Presigned
 
 | | **HTTP `POST /chunks`** | **WebSocket `/chunks/stream` pool** |
 | --- | --- | --- |
-| **Bee** | Any recent Bee | **≥ 2.8.1** (`wss://…/chunks/stream`) |
-| **Wire** | Body = chunk bytes; stamp in `swarm-postage-stamp` header | Binary message = `stamp[113] \|\| chunk`; empty-frame ack per chunk |
+| **Bee** | Any recent Bee | **≥ 2.8.1** (`wss://…/chunks/stream`); the protocol changed in 2.8.4 |
+| **Wire** | Body = chunk bytes; stamp in `swarm-postage-stamp` header | Bee 2.8.4+: one binary request per chunk, one answer per chunk with its address. Bee 2.8.1–2.8.3: `stamp[113] \|\| chunk`, empty-frame ack in order. See [Stream protocols](#stream-protocols) |
 | **Parallelism** | Many concurrent `fetch` requests (default **96**, ramp to **128** on HTTP/2) | **N sockets** × **16 in-flight/socket** (default **32×16 ≈ 512**) |
 | **Best for** | Smaller files; simple path; HTTP/2 gateways | Larger files once the socket pool is warm |
 | **Cost** | Low setup (no multi-socket handshake) | Fixed cost to open/fill many WebSockets (~seconds) |
 | **Auto rule** | Payload **&lt; 50 MB** | Payload **≥ 50 MB** (then fall back to HTTP if stream unavailable) |
 
 Stamping, BMT hashing, and postage economics are the same for both. Only the **network hop** to the gateway differs.
+
+## Stream protocols
+
+Bee has two protocols on `/chunks/stream`. The app supports both. Protobuf is a compact binary message format. A subprotocol is a name that the client asks for in the WebSocket handshake. The server selects it, or selects no subprotocol.
+
+| | **v1** (Bee 2.8.4 and newer) | **Legacy** (Bee 2.8.1–2.8.3) |
+| --- | --- | --- |
+| **Handshake** | The client asks for the subprotocol `bee-chunk-stream-v1` | No subprotocol |
+| **Request** | One protobuf `Request { Put { Address, Data, Stamp } }` per message | `stamp[113] \|\| chunk` per message |
+| **Answer** | One protobuf `PutResponse { Address, Status, Error }` per chunk, in any order | One empty frame per chunk, in the order of the chunks |
+| **One chunk fails** | Bee answers with a status and an error text. The socket stays open | Bee closes the socket |
+
+The first socket of an upload finds the protocol:
+
+1. The app asks for `bee-chunk-stream-v1`.
+2. If Bee selects it, all sockets of the upload use v1.
+3. If the handshake fails, or Bee selects no subprotocol, the app connects again without a subprotocol and uses the legacy protocol.
+
+Bee 2.8.4 also accepts a handshake without a subprotocol, but it closes the socket at the first legacy message with `invalid protobuf request`. When that happens, the app uses v1 for all new sockets.
+
+The app maps a v1 status to the HTTP status of `POST /chunks`: `BAD_REQUEST` is 400, `BUSY` is 429, `UNAVAILABLE` is 503, and `ERROR` is 500. Thus retries and error messages are the same for both transports. The code is in `ChunkStreamProto.ts`.
 
 ## What each transport offers
 

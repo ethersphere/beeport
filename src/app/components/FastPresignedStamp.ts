@@ -12,6 +12,13 @@ import type { Chunk } from 'cafe-utility';
 import { Binary, Elliptic } from 'cafe-utility';
 import * as secp from '@noble/secp256k1';
 import { hexToBytes, keccak256 } from 'viem';
+import {
+  CHUNK_STREAM_SUBPROTOCOL,
+  ChunkStreamStatus,
+  chunkStreamStatusToHttp,
+  decodeResponse,
+  encodePutRequest,
+} from './ChunkStreamProto';
 
 const ETH_SIGNED_CHUNK_PREFIX = new TextEncoder().encode('\x19Ethereum Signed Message:\n32');
 
@@ -191,7 +198,7 @@ export function marshaledStampHex(envelope: EnvelopeWithBatchId): string {
   return Binary.uint8ArrayToHex(Binary.concatBytes(batchId, envelope.index, envelope.timestamp, sig));
 }
 
-/** 113-byte binary stamp prefix for Bee v2.8.1+ WebSocket `/chunks/stream`. */
+/** 113-byte binary postage stamp, as the WebSocket `/chunks/stream` takes it. */
 export function marshaledStampBytes(envelope: EnvelopeWithBatchId): Uint8Array {
   const sig = envelope.signature;
   if (sig.length !== 65) throw new Error('invalid signature length');
@@ -203,6 +210,28 @@ export function marshaledStampBytes(envelope: EnvelopeWithBatchId): Uint8Array {
 }
 
 const STAMP_WIRE_LEN = 113;
+
+/**
+ * The two wire formats of `/chunks/stream`:
+ *  - `v1`: Bee 2.8.4+ (`bee-chunk-stream-v1`). Protobuf requests and answers,
+ *    answers matched by chunk address. See {@link ./ChunkStreamProto}.
+ *  - `legacy`: Bee 2.8.1–2.8.3. Each message is `stamp[113] || chunk`, and
+ *    Bee answers with empty frames in the order of the chunks.
+ * Bee 2.8.4 still accepts a `legacy` handshake, but closes the socket at the
+ * first `legacy` message. Thus the client asks for `v1` first.
+ */
+export type ChunkStreamProtocol = 'v1' | 'legacy';
+
+/** Close reasons with which Bee 2.8.4+ refuses a `legacy` message. */
+const V1_REFUSES_LEGACY = /invalid protobuf request|missing request body|invalid message type/i;
+
+/** Options for one chunk upload. `address` is the chunk address (32 bytes). */
+export interface ChunkUploadOptions {
+  abortSignal?: AbortSignal;
+  timeoutMs: number;
+  address: Uint8Array;
+}
+
 /** Legacy/single-byte ack some builds may send; Bee v2.8.1 uses an empty binary frame. */
 const CHUNK_STREAM_ACK = 0;
 
@@ -259,13 +288,21 @@ export function streamPoolTargetInFlight(socketCount: number): number {
 }
 
 /**
- * Bee v2.8.1+ WebSocket chunk stream in per-chunk stamp mode (no batch-id
- * header on the connection). Each binary message is `stamp[113] || chunk`.
+ * One WebSocket `/chunks/stream` connection in per-chunk stamp mode (no
+ * batch-id header on the connection). Speaks the wire format that
+ * {@link connect} found: see {@link ChunkStreamProtocol}.
  */
 export class PresignedChunkStreamClient {
   private ws: WebSocket | null = null;
+  /** `legacy`: waiters in the order of the chunks sent. */
   private readonly ackWaiters: StreamAckWaiter[] = [];
+  /** `v1`: waiters by chunk address (hex). One address can be in flight twice. */
+  private readonly v1Waiters = new Map<string, StreamAckWaiter[]>();
   private closed = false;
+  /** Wire format of this connection, set by {@link connect}. */
+  protocol: ChunkStreamProtocol = 'legacy';
+  /** Called when a Bee 2.8.4+ node refused a `legacy` message. */
+  onWrongProtocol: (() => void) | null = null;
   private connectInFlight: Promise<boolean> | null = null;
   private pendingAcks = 0;
   private readonly slotWaiters: Array<() => void> = [];
@@ -297,6 +334,10 @@ export class PresignedChunkStreamClient {
   }
 
   private failAllWaiters(err: Error): void {
+    // A v1 waiter releases its own slot when it settles.
+    const v1 = [...this.v1Waiters.values()].flat();
+    this.v1Waiters.clear();
+    for (const w of v1) w.reject(err);
     while (this.ackWaiters.length > 0) {
       const w = this.ackWaiters.shift()!;
       clearTimeout(w.timer);
@@ -334,6 +375,10 @@ export class PresignedChunkStreamClient {
   }
 
   private attachHandlers(ws: WebSocket): void {
+    if (this.protocol === 'v1') {
+      this.attachV1Handlers(ws);
+      return;
+    }
     ws.onmessage = (ev: MessageEvent) => {
       if (ev.data instanceof ArrayBuffer) {
         if (isChunkStreamSuccessAck(ev.data)) {
@@ -360,6 +405,7 @@ export class PresignedChunkStreamClient {
 
     ws.onclose = (ev: CloseEvent) => {
       if (!this.closed) {
+        if (ev?.reason && V1_REFUSES_LEGACY.test(ev.reason)) this.onWrongProtocol?.();
         const why = ev?.reason ? `: ${ev.reason}` : ev?.code ? ` (code ${ev.code})` : '';
         this.poison(new ChunkUploadHttpError(`WebSocket closed unexpectedly${why}`));
       }
@@ -370,9 +416,66 @@ export class PresignedChunkStreamClient {
     };
   }
 
+  private attachV1Handlers(ws: WebSocket): void {
+    ws.onmessage = (ev: MessageEvent) => {
+      if (!(ev.data instanceof ArrayBuffer)) {
+        this.poison(
+          new ChunkUploadHttpError(`unexpected text message on chunk stream: ${String(ev.data).slice(0, 200)}`)
+        );
+        return;
+      }
+      let resp;
+      try {
+        resp = decodeResponse(new Uint8Array(ev.data));
+      } catch (err) {
+        const why = err instanceof Error ? err.message : String(err);
+        this.poison(new ChunkUploadHttpError(`invalid chunk stream answer: ${why}`));
+        return;
+      }
+      // Beeport sends only puts. An answer with no waiter is late: its chunk
+      // already timed out or was aborted.
+      if (!resp || resp.kind !== 'put') return;
+      const waiter = this.v1Waiters.get(Binary.uint8ArrayToHex(resp.address))?.[0];
+      if (!waiter) return;
+      if (resp.status === ChunkStreamStatus.OK) {
+        waiter.resolve();
+        return;
+      }
+      // Same status codes and message shape as `POST /chunks`, so retries and
+      // error texts work the same for both transports.
+      const status = chunkStreamStatusToHttp(resp.status);
+      waiter.reject(
+        new ChunkUploadHttpError(
+          resp.error
+            ? `Request failed with status code ${status}: ${resp.error}`
+            : `Request failed with status code ${status}`,
+          status,
+          resp.error ? { message: resp.error } : undefined
+        )
+      );
+    };
+
+    ws.onclose = (ev: CloseEvent) => {
+      if (!this.closed) {
+        const why = ev?.reason ? `: ${ev.reason}` : ev?.code ? ` (code ${ev.code})` : '';
+        this.poison(new ChunkUploadHttpError(`WebSocket closed unexpectedly${why}`));
+      }
+    };
+
+    ws.onerror = () => {
+      this.poison(new ChunkUploadHttpError('WebSocket error'));
+    };
+  }
+
+  /**
+   * Open the socket. With `protocol: 'v1'` the handshake asks for
+   * `bee-chunk-stream-v1`. Bee up to 2.8.3 does not select it: Chromium then
+   * fails the handshake (the caller tries again with `legacy`), and other
+   * browsers open the socket with no subprotocol, which means `legacy`.
+   */
   async connect(
     beeApiBase: string,
-    opts?: { abortSignal?: AbortSignal; timeoutMs?: number }
+    opts?: { abortSignal?: AbortSignal; timeoutMs?: number; protocol?: ChunkStreamProtocol }
   ): Promise<boolean> {
     if (typeof WebSocket === 'undefined') return false;
     if (this.ws?.readyState === WebSocket.OPEN) return true;
@@ -391,7 +494,9 @@ export class PresignedChunkStreamClient {
 
       let ws: WebSocket;
       try {
-        ws = new WebSocket(httpBaseToWsUrl(beeApiBase, '/chunks/stream'));
+        const url = httpBaseToWsUrl(beeApiBase, '/chunks/stream');
+        ws =
+          opts?.protocol === 'v1' ? new WebSocket(url, [CHUNK_STREAM_SUBPROTOCOL]) : new WebSocket(url);
       } catch {
         finish(false);
         return;
@@ -419,6 +524,7 @@ export class PresignedChunkStreamClient {
 
       ws.onopen = () => {
         this.ws = ws;
+        this.protocol = ws.protocol === CHUNK_STREAM_SUBPROTOCOL ? 'v1' : 'legacy';
         this.attachHandlers(ws);
         finish(true);
       };
@@ -437,7 +543,7 @@ export class PresignedChunkStreamClient {
   async upload(
     chunkBytes: Uint8Array,
     envelope: EnvelopeWithBatchId,
-    opts: { abortSignal?: AbortSignal; timeoutMs: number }
+    opts: ChunkUploadOptions
   ): Promise<void> {
     if (opts.abortSignal?.aborted) throw new Error('Upload aborted');
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
@@ -450,6 +556,8 @@ export class PresignedChunkStreamClient {
       this.releaseSlot();
       throw new ChunkUploadHttpError('WebSocket closed');
     }
+
+    if (this.protocol === 'v1') return this.uploadV1(chunkBytes, envelope, opts);
 
     const stamp = marshaledStampBytes(envelope);
     if (stamp.length !== STAMP_WIRE_LEN) {
@@ -509,6 +617,64 @@ export class PresignedChunkStreamClient {
     });
   }
 
+  /**
+   * `v1` upload: answers carry the chunk address, so a timeout or an abort
+   * ends only this chunk and the socket stays in service. The caller holds a
+   * slot; it is released when this chunk settles.
+   */
+  private async uploadV1(
+    chunkBytes: Uint8Array,
+    envelope: EnvelopeWithBatchId,
+    opts: ChunkUploadOptions
+  ): Promise<void> {
+    let wire: Uint8Array;
+    try {
+      wire = encodePutRequest(opts.address, chunkBytes, marshaledStampBytes(envelope));
+    } catch (err) {
+      this.releaseSlot();
+      throw err;
+    }
+    const key = Binary.uint8ArrayToHex(opts.address);
+
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const finish = (err?: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        opts.abortSignal?.removeEventListener('abort', onAbort);
+        const list = this.v1Waiters.get(key);
+        const idx = list ? list.indexOf(waiter) : -1;
+        if (list && idx >= 0) {
+          list.splice(idx, 1);
+          if (list.length === 0) this.v1Waiters.delete(key);
+        }
+        this.releaseSlot();
+        if (err) reject(err);
+        else resolve();
+      };
+      const onAbort = () => finish(new Error('Upload aborted'));
+      const timer = setTimeout(
+        () => finish(new ChunkUploadHttpError('chunk stream ack timeout')),
+        opts.timeoutMs
+      );
+      const waiter: StreamAckWaiter = { resolve: () => finish(), reject: finish, timer };
+
+      opts.abortSignal?.addEventListener('abort', onAbort, { once: true });
+      const list = this.v1Waiters.get(key);
+      if (list) list.push(waiter);
+      else this.v1Waiters.set(key, [waiter]);
+
+      try {
+        this.ws!.send(wire);
+      } catch (err) {
+        finish(err instanceof Error ? err : new Error(String(err)));
+        return;
+      }
+      if (opts.abortSignal?.aborted) onAbort();
+    });
+  }
+
   close(): void {
     this.closed = true;
     this.failAllWaiters(new ChunkUploadHttpError('WebSocket closed'));
@@ -523,8 +689,12 @@ export class PresignedChunkStreamClient {
 
 /**
  * Stripe chunk uploads across N independent `/chunks/stream` WebSockets to
- * the same Bee node. Each socket has its own ack FIFO, so Bee's ordered
- * empty-frame acks stay correct without protocol changes.
+ * the same Bee node. With the `legacy` protocol each socket has its own ack
+ * FIFO, so Bee's ordered empty-frame acks stay correct. With `v1` the answers
+ * carry the chunk address.
+ *
+ * The first socket finds the protocol: it asks for `v1`, and tries `legacy`
+ * when that handshake fails. All other sockets use what the first one found.
  *
  * Opens the first socket immediately so chunk uploads can start, then fills
  * the remaining sockets in the background (browsers serialize many concurrent
@@ -534,6 +704,8 @@ export class PresignedChunkStreamClient {
 export class PresignedChunkStreamPool {
   private sockets: PresignedChunkStreamClient[] = [];
   private closed = false;
+  /** Wire format of this gateway, found by the first socket. */
+  protocol: ChunkStreamProtocol = 'v1';
   /** Re-opens one socket when every socket was retired (see upload()). */
   private reconnect: (() => Promise<PresignedChunkStreamClient | null>) | null = null;
   private reconnectInFlight: Promise<PresignedChunkStreamClient | null> | null = null;
@@ -567,26 +739,38 @@ export class PresignedChunkStreamPool {
       timeoutMs: opts?.timeoutMs ?? 8_000,
     };
 
-    const connectOne = async (): Promise<PresignedChunkStreamClient | null> => {
+    const connectOne = async (
+      protocol: ChunkStreamProtocol = pool.protocol
+    ): Promise<PresignedChunkStreamClient | null> => {
       const client = new PresignedChunkStreamClient(perSocketInFlight);
-      const ok = await client.connect(beeApiBase, connectOpts);
+      const ok = await client.connect(beeApiBase, { ...connectOpts, protocol });
       if (!ok) {
         client.close();
         return null;
       }
+      // A node that refuses `legacy` messages speaks `v1`: new sockets use it.
+      client.onWrongProtocol = () => {
+        if (pool.protocol !== 'v1') {
+          console.warn('[ChunkStream] gateway refused the legacy format; switching to bee-chunk-stream-v1');
+          pool.protocol = 'v1';
+        }
+      };
       return client;
     };
 
-    // First socket is required — without it we cannot stream at all.
-    const first = await connectOne();
+    // First socket is required — without it we cannot stream at all. It also
+    // finds the protocol: `v1` (Bee 2.8.4+) first, then `legacy`.
+    let first = await connectOne('v1');
+    if (!first && !opts?.abortSignal?.aborted) first = await connectOne('legacy');
     if (!first) {
       pool.close();
       return null;
     }
+    pool.protocol = first.protocol;
     pool.sockets = [first];
-    pool.reconnect = connectOne;
+    pool.reconnect = () => connectOne();
     console.info(
-      `[ChunkStream] ready: 1/${wanted} WebSocket stream(s) live ` +
+      `[ChunkStream] ready: 1/${wanted} WebSocket stream(s) live, protocol ${first.protocol} ` +
         `(${perSocketInFlight} in-flight per socket; target total ≈ ${pool.targetInFlight}). ` +
         `Opening remaining sockets in background…`
     );
@@ -648,7 +832,7 @@ export class PresignedChunkStreamPool {
   async upload(
     chunkBytes: Uint8Array,
     envelope: EnvelopeWithBatchId,
-    opts: { abortSignal?: AbortSignal; timeoutMs: number }
+    opts: ChunkUploadOptions
   ): Promise<void> {
     if (this.closed) throw new ChunkUploadHttpError('WebSocket stream pool closed');
     const socket = this.pickSocket() ?? (await this.replaceDeadSockets());
@@ -675,6 +859,10 @@ export class PresignedChunkUploadSession {
    */
   get streamSocketCount(): number {
     return this.stream?.liveSocketCount ?? 0;
+  }
+  /** Wire format of the WebSocket stream; null for HTTP. */
+  get streamProtocol(): ChunkStreamProtocol | null {
+    return this.stream?.protocol ?? null;
   }
   /** Target sockets requested for the pool (0 for HTTP). */
   readonly targetStreamSocketCount: number;
@@ -751,7 +939,7 @@ export class PresignedChunkUploadSession {
   async upload(
     chunkBytes: Uint8Array,
     envelope: EnvelopeWithBatchId,
-    opts: { abortSignal?: AbortSignal; timeoutMs: number }
+    opts: ChunkUploadOptions
   ): Promise<void> {
     if (this.stream) {
       return this.stream.upload(chunkBytes, envelope, opts);

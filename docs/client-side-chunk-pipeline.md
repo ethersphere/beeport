@@ -71,7 +71,7 @@ Full write-up (what each offers, Auto ≥50 MB rule, socket pool, measured A/B
 Short reference:
 
 - **CAC HTTP:** parallel `POST {bee}/chunks` with `swarm-postage-stamp` header. Used for small Auto uploads and whenever stream is forced off or unavailable.
-- **CAC WebSocket (Bee v2.8.1+):** pool of `wss://…/chunks/stream` sockets (default **32×16** in-flight), least-busy stripe, progressive connect. Auto uses this for payloads **≥ 50 MB** (`NEXT_PUBLIC_AUTO_CHUNK_STREAM_MIN_MB`). Falls back to HTTP if the stream cannot open. Disable globally with `NEXT_PUBLIC_PREFER_CHUNK_STREAM=false`.
+- **CAC WebSocket (Bee v2.8.1+; both stream protocols, see [Stream protocols](./chunk-transport-http-vs-websocket.md#stream-protocols)):** pool of `wss://…/chunks/stream` sockets (default **32×16** in-flight), least-busy stripe, progressive connect. Auto uses this for payloads **≥ 50 MB** (`NEXT_PUBLIC_AUTO_CHUNK_STREAM_MIN_MB`). Falls back to HTTP if the stream cannot open. Disable globally with `NEXT_PUBLIC_PREFER_CHUNK_STREAM=false`.
 - **Issuer-state SOC:** `uploadSocPresignedFetch` — `POST {bee}/soc/{ownerHex}/{identifierHex}?sig={socSigHex}`, body = inner CAC only (same as bee-js `uploadSingleOwnerChunk`).
 - Request bodies are **copies** (`new Uint8Array(...)`) so the POST cannot race under extreme parallelism.
 - **`keepalive`** is not used on these POSTs (some browsers mishandle many parallel keepalive uploads).
