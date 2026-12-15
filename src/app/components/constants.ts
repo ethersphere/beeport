@@ -33,6 +33,10 @@ export const STAMPS_REGISTRY_V2_ADDRESS =
 export const DEFAULT_BEE_API_URL =
   process.env.NEXT_PUBLIC_DEFAULT_BEE_API_URL || 'https://beeport.xyz';
 
+/** Beeport V1, which keeps serving V1 storage until the last V1 batch expires. */
+export const BEEPORT_V1_URL =
+  process.env.NEXT_PUBLIC_BEEPORT_V1_URL || 'https://old.beeport.ethswarm.org/';
+
 export const ENS_SUBGRAPH_URL =
   'https://gateway.thegraph.com/api/subgraphs/id/5XqPmWe6gjyrJtFn9cLy237i4cWw2j9HcUJEXsP5qGtH';
 

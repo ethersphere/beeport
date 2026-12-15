@@ -1,3 +1,4 @@
+import { BEEPORT_V1_URL } from './constants';
 import styles from './css/Disclaimer.module.css';
 
 const Disclaimer: React.FC = () => {
@@ -19,7 +20,7 @@ const Disclaimer: React.FC = () => {
       </p>
       <p>
         You are on <strong>V2</strong> of Beeport. For V1 and old stamps go to{' '}
-        <a href="https://beeport-v1.ethswarm.org/" target="_blank" rel="noopener noreferrer">
+        <a href={BEEPORT_V1_URL} target="_blank" rel="noopener noreferrer">
           V1 Beeport
         </a>
         .
