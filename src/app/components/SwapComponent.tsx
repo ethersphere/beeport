@@ -28,10 +28,12 @@ import {
   UPLOAD_RETRY_CONFIG,
   FILE_SIZE_CONFIG,
   UPLOAD_TIMEOUT_CONFIG,
+  V1_NEW_PURCHASES_DISABLED,
 } from './constants';
 
 import HelpSection from './HelpSection';
 import StampListSection from './StampListSection';
+import MoveToV2Banner from './MoveToV2Banner';
 import UploadHistorySection from './UploadHistorySection';
 import SearchableChainDropdown from './SearchableChainDropdown';
 import SearchableTokenDropdown from './SearchableTokenDropdown';
@@ -651,6 +653,11 @@ const SwapComponent: React.FC = () => {
   // handleChainSwitch, handleGnosisRoute) - now using Relay API via RelayQuotes.ts
 
   const handleSwap = async () => {
+    if (V1_NEW_PURCHASES_DISABLED && !isTopUp) {
+      console.warn('Buying new storage has moved to Beeport V2');
+      return;
+    }
+
     if (!isConnected || !address || !publicClient || !walletClient || selectedChainId === null) {
       console.error('Wallet not connected, clients not available, or chain not selected');
       return;
@@ -1319,140 +1326,146 @@ const SwapComponent: React.FC = () => {
 
       {!showHelp && !showStampList && !showUploadHistory ? (
         <>
-          <div className={styles.inputGroup}>
-            <label className={styles.label} data-tooltip="Select chain with funds">
-              From chain
-            </label>
-            <SearchableChainDropdown
-              selectedChainId={selectedChainId || ChainId.DAI}
-              availableChains={availableChains}
-              onChainSelect={chainId => {
-                setSelectedChainId(chainId);
-                switchChain?.({ chainId });
-              }}
-              isChainsLoading={isChainsLoading}
-              isLoading={isChainsLoading}
-              activeDropdown={activeDropdown}
-              onOpenDropdown={handleOpenDropdown}
-              sortMethod="priority"
-            />
-          </div>
+          {V1_NEW_PURCHASES_DISABLED && !isTopUp ? (
+            <MoveToV2Banner />
+          ) : (
+            <>
+              <div className={styles.inputGroup}>
+                <label className={styles.label} data-tooltip="Select chain with funds">
+                  From chain
+                </label>
+                <SearchableChainDropdown
+                  selectedChainId={selectedChainId || ChainId.DAI}
+                  availableChains={availableChains}
+                  onChainSelect={chainId => {
+                    setSelectedChainId(chainId);
+                    switchChain?.({ chainId });
+                  }}
+                  isChainsLoading={isChainsLoading}
+                  isLoading={isChainsLoading}
+                  activeDropdown={activeDropdown}
+                  onOpenDropdown={handleOpenDropdown}
+                  sortMethod="priority"
+                />
+              </div>
 
-          <div className={styles.inputGroup}>
-            <label className={styles.label} data-tooltip="Select token you want to spend">
-              From token
-            </label>
-            <SearchableTokenDropdown
-              fromToken={fromToken}
-              selectedChainId={selectedChainId || ChainId.DAI}
-              isWalletLoading={isWalletLoading}
-              isTokensLoading={isTokensLoading}
-              isConnected={isConnected}
-              tokenBalances={tokenBalances}
-              selectedTokenInfo={selectedTokenInfo}
-              availableTokens={availableTokens}
-              onTokenSelect={handleTokenSelect}
-              minBalanceUsd={MIN_TOKEN_BALANCE_USD}
-              activeDropdown={activeDropdown}
-              onOpenDropdown={handleOpenDropdown}
-            />
-          </div>
+              <div className={styles.inputGroup}>
+                <label className={styles.label} data-tooltip="Select token you want to spend">
+                  From token
+                </label>
+                <SearchableTokenDropdown
+                  fromToken={fromToken}
+                  selectedChainId={selectedChainId || ChainId.DAI}
+                  isWalletLoading={isWalletLoading}
+                  isTokensLoading={isTokensLoading}
+                  isConnected={isConnected}
+                  tokenBalances={tokenBalances}
+                  selectedTokenInfo={selectedTokenInfo}
+                  availableTokens={availableTokens}
+                  onTokenSelect={handleTokenSelect}
+                  minBalanceUsd={MIN_TOKEN_BALANCE_USD}
+                  activeDropdown={activeDropdown}
+                  onOpenDropdown={handleOpenDropdown}
+                />
+              </div>
 
-          {!isTopUp && (
-            <div className={styles.inputGroup}>
-              <label
-                className={styles.label}
-                data-tooltip="Reserved capacity pays to store and host data on Swarm"
-              >
-                Storage
-              </label>
-              <StorageStampsDropdown
-                storageOptions={STORAGE_OPTIONS}
-                selectedDepth={selectedDepth}
-                onDepthChange={handleDepthChange}
-                disabled={isLoading}
-              />
-            </div>
-          )}
+              {!isTopUp && (
+                <div className={styles.inputGroup}>
+                  <label
+                    className={styles.label}
+                    data-tooltip="Reserved capacity pays to store and host data on Swarm"
+                  >
+                    Storage
+                  </label>
+                  <StorageStampsDropdown
+                    storageOptions={STORAGE_OPTIONS}
+                    selectedDepth={selectedDepth}
+                    onDepthChange={handleDepthChange}
+                    disabled={isLoading}
+                  />
+                </div>
+              )}
 
-          <div className={styles.inputGroup}>
-            <label
-              className={styles.label}
-              data-tooltip="Approximate storage duration - actual duration varies with BZZ price oracle changes"
-            >
-              {isTopUp ? 'Additional duration' : 'Storage duration'} (approx.)
-            </label>
-            <StorageDurationDropdown
-              timeOptions={TIME_OPTIONS}
-              selectedDays={selectedDays}
-              onDaysChange={setSelectedDays}
-              disabled={isLoading}
-              placeholder={isTopUp ? 'Please select additional duration' : 'Please select duration'}
-            />
-          </div>
+              <div className={styles.inputGroup}>
+                <label
+                  className={styles.label}
+                  data-tooltip="Approximate storage duration - actual duration varies with BZZ price oracle changes"
+                >
+                  {isTopUp ? 'Additional duration' : 'Storage duration'} (approx.)
+                </label>
+                <StorageDurationDropdown
+                  timeOptions={TIME_OPTIONS}
+                  selectedDays={selectedDays}
+                  onDaysChange={setSelectedDays}
+                  disabled={isLoading}
+                  placeholder={isTopUp ? 'Please select additional duration' : 'Please select duration'}
+                />
+              </div>
 
-          {selectedDays && totalUsdAmount !== null && Number(totalUsdAmount) !== 0 && (
-            <p className={styles.priceInfo}>
-              {aggregatorDown
-                ? 'LIFI Router Error: Please try later'
-                : liquidityError
-                  ? 'Not enough liquidity for this swap'
-                  : insufficientFunds
-                    ? `Cost ($${Number(totalUsdAmount).toFixed(2)}) exceeds your balance`
-                    : `Cost without gas ~ $${Number(totalUsdAmount).toFixed(2)}`}
-            </p>
-          )}
+              {selectedDays && totalUsdAmount !== null && Number(totalUsdAmount) !== 0 && (
+                <p className={styles.priceInfo}>
+                  {aggregatorDown
+                    ? 'LIFI Router Error: Please try later'
+                    : liquidityError
+                      ? 'Not enough liquidity for this swap'
+                      : insufficientFunds
+                        ? `Cost ($${Number(totalUsdAmount).toFixed(2)}) exceeds your balance`
+                        : `Cost without gas ~ $${Number(totalUsdAmount).toFixed(2)}`}
+                </p>
+              )}
 
-          <div className={styles.buttonContainer}>
-            <button
-              className={`${styles.button} ${
-                !isConnected
-                  ? ''
-                  : !selectedDays ||
+              <div className={styles.buttonContainer}>
+                <button
+                  className={`${styles.button} ${
+                    !isConnected
+                      ? ''
+                      : !selectedDays ||
+                          !fromToken ||
+                          liquidityError ||
+                          aggregatorDown ||
+                          insufficientFunds
+                        ? styles.buttonDisabled
+                        : ''
+                  } ${isPriceEstimating ? styles.calculatingButton : ''}`}
+                  disabled={
+                    isConnected &&
+                    (!selectedDays ||
                       !fromToken ||
                       liquidityError ||
                       aggregatorDown ||
-                      insufficientFunds
-                    ? styles.buttonDisabled
-                    : ''
-              } ${isPriceEstimating ? styles.calculatingButton : ''}`}
-              disabled={
-                isConnected &&
-                (!selectedDays ||
-                  !fromToken ||
-                  liquidityError ||
-                  aggregatorDown ||
-                  insufficientFunds ||
-                  isPriceEstimating)
-              }
-              onClick={!hasMounted || !isConnected ? handleGetStarted : handleSwap}
-            >
-              {isLoading ? (
-                <div>Loading...</div>
-              ) : !hasMounted || !isConnected ? (
-                'Get Started'
-              ) : !selectedDays ? (
-                'Choose Timespan'
-              ) : !fromToken ? (
-                'No Token Available'
-              ) : isPriceEstimating ? (
-                'Calculating Cost...'
-              ) : aggregatorDown ? (
-                'LIFI Router Error: Please try later'
-              ) : liquidityError ? (
-                "Cannot Swap - Can't Find Route"
-              ) : insufficientFunds ? (
-                'Insufficient Balance'
-              ) : isTopUp ? (
-                'Top Up Batch'
-              ) : (
-                'Buy Storage'
-              )}
-            </button>
-          </div>
+                      insufficientFunds ||
+                      isPriceEstimating)
+                  }
+                  onClick={!hasMounted || !isConnected ? handleGetStarted : handleSwap}
+                >
+                  {isLoading ? (
+                    <div>Loading...</div>
+                  ) : !hasMounted || !isConnected ? (
+                    'Get Started'
+                  ) : !selectedDays ? (
+                    'Choose Timespan'
+                  ) : !fromToken ? (
+                    'No Token Available'
+                  ) : isPriceEstimating ? (
+                    'Calculating Cost...'
+                  ) : aggregatorDown ? (
+                    'LIFI Router Error: Please try later'
+                  ) : liquidityError ? (
+                    "Cannot Swap - Can't Find Route"
+                  ) : insufficientFunds ? (
+                    'Insufficient Balance'
+                  ) : isTopUp ? (
+                    'Top Up Batch'
+                  ) : (
+                    'Buy Storage'
+                  )}
+                </button>
+              </div>
 
-          {executionResult && (
-            <pre className={styles.resultBox}>{JSON.stringify(executionResult, null, 2)}</pre>
+              {executionResult && (
+                <pre className={styles.resultBox}>{JSON.stringify(executionResult, null, 2)}</pre>
+              )}
+            </>
           )}
 
           {(isLoading || (showOverlay && uploadStep !== 'idle')) && (
