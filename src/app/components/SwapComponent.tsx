@@ -948,6 +948,9 @@ const SwapComponent: React.FC = () => {
    */
   const handleSelfCustodyBuy = async (updatedConfig: any) => {
     if (!address || !publicClient || !walletClient || selectedChainId === null) return;
+    // For the error messages: what has already happened when a step fails.
+    let purchaseBatchId: string | undefined;
+    let boughtBzzForTopUp = false;
     try {
       const derived = await ensureHotKey();
 
@@ -1001,6 +1004,7 @@ const SwapComponent: React.FC = () => {
               console.log('🚀 Self-custody top-up bridge tx confirmed');
             }
           );
+          boughtBzzForTopUp = true;
         }
 
         const { walletClient: gnosisWallet, publicClient: gnosisPublic } =
@@ -1059,6 +1063,7 @@ const SwapComponent: React.FC = () => {
       // so we can pre-compute it and persist immediately on success without
       // needing to parse Relay's response or the multicaller's tx logs.
       const predictedBatchId = computeBatchId(STAMPS_REGISTRY_V2_ADDRESS, nonce);
+      purchaseBatchId = predictedBatchId.toLowerCase();
 
       // Record the purchase BEFORE paying. If the Relay status poll fails or
       // times out after the user has paid, the batch can still be found again
@@ -1229,38 +1234,64 @@ const SwapComponent: React.FC = () => {
       setUploadStep('ready');
     } catch (err) {
       console.error('Self-custody buy failed:', err);
-      if (err instanceof StorageExpiredError) {
+      if (parseRelayError(err).errorCode === 'USER_REJECTED') {
+        if (boughtBzzForTopUp) setShowOverlay(true);
         setStatusMessage({
-          step: 'Error',
-          message: 'This storage has expired',
-          error: err.message,
-          isError: true,
+          step: 'Cancelled',
+          message: 'You cancelled the request in your wallet',
+          warning: boughtBzzForTopUp
+            ? 'The BZZ for this top-up is already in your wallet on Gnosis. To use it, select Gnosis and BZZ, then top up again.'
+            : undefined,
         });
         setIsLoading(false);
         return;
       }
-      // The purchase may have landed even though the wait failed. Look on
-      // chain; a batch that exists is added to "Your Stamps".
-      let recovered = false;
-      try {
-        recovered =
-          (await reconcileWalletBatches(address, getGnosisPublicClient().client as any)) > 0;
-      } catch {
-        // best effort
+      const showFailure = (message: string, error: string) => {
+        // Open the dialog again if the user closed it while the payment was in
+        // progress: a failure must be seen.
+        setShowOverlay(true);
+        setStatusMessage({ step: 'Error', message, error, isError: true });
+        setIsLoading(false);
+      };
+      if (err instanceof StorageExpiredError) {
+        showFailure('This storage has expired', err.message);
+        return;
       }
-      setStatusMessage({
-        step: 'Error',
-        message: recovered
-          ? 'The purchase finished on chain, but confirmation failed. Your storage is now in Your Self-Custody Storage.'
-          : 'Self-custody batch creation failed',
-        error:
-          (err instanceof Error ? err.message : 'Unknown error') +
-          (recovered
-            ? ''
-            : ' If you were charged, wait a few minutes and open Your Self-Custody Storage: a purchase that finished on chain appears there.'),
-        isError: true,
-      });
-      setIsLoading(false);
+      if (isTopUp) {
+        showFailure(
+          'Top-up failed',
+          formatErrorMessage(err) +
+            '\n\nIf you were charged, check the expiry date of this storage and your BZZ balance on Gnosis before you try again.'
+        );
+        return;
+      }
+      // The purchase may have landed even though the wait failed. Look on
+      // chain; a batch that exists is added to "Your Stamps". Check for this
+      // purchase only: the sync can also add older batches of the wallet.
+      let recovered = false;
+      if (purchaseBatchId) {
+        setStatusMessage({ step: 'Checking', message: 'Checking the purchase on chain…' });
+        try {
+          await reconcileWalletBatches(address, getGnosisPublicClient().client as any);
+          recovered = getSelfCustodyBatches(address).some(
+            b => b.batchId.toLowerCase() === purchaseBatchId
+          );
+        } catch {
+          // best effort
+        }
+      }
+      if (recovered) {
+        showFailure(
+          'The purchase finished on chain, but confirmation failed. Your storage is now in Your Self-Custody Storage.',
+          formatErrorMessage(err)
+        );
+      } else {
+        showFailure(
+          'Self-custody batch creation failed',
+          formatErrorMessage(err) +
+            '\n\nIf you were charged, wait a few minutes and open Your Self-Custody Storage: a purchase that finished on chain appears there.'
+        );
+      }
     }
   };
 
@@ -1374,6 +1405,7 @@ const SwapComponent: React.FC = () => {
         error: userMessage || formatErrorMessage(error),
         isError: true,
       });
+      setIsLoading(false);
     }
   };
 
@@ -2470,6 +2502,10 @@ const SwapComponent: React.FC = () => {
     setTopUpInfo(null);
   }, []);
 
+  // A failed or cancelled purchase leaves `uploadStep` at 'idle'. Its message
+  // stays on screen until the user closes it.
+  const isPurchaseNotice = !!statusMessage.isError || statusMessage.step === 'Cancelled';
+
   // originalStampInfo state declaration moved to the top with other state declarations
 
   // This useEffect will be moved after fetchStampInfo declaration
@@ -2863,7 +2899,7 @@ const SwapComponent: React.FC = () => {
       {/* Overlay must stay mounted across tab switches — otherwise switching
           Upload / History / Help during a long upload unmounted the UI while
           chunk POSTs continued in the background. */}
-      {(isLoading || (showOverlay && uploadStep !== 'idle')) && (
+      {(isLoading || (showOverlay && (uploadStep !== 'idle' || isPurchaseNotice))) && (
         <div
           className={styles.overlay}
           onClick={() => {
@@ -2871,6 +2907,9 @@ const SwapComponent: React.FC = () => {
             // dimmed backdrop (e.g. to close the erasure-coding menu) must not
             // dump the user back to the home screen.
             if (uploadStep === 'ready' || uploadStep === 'uploading') return;
+            // The click that brings the page back from a wallet window must not
+            // close an error before the user reads it.
+            if (isPurchaseNotice) return;
             dismissStatusOverlay();
           }}
         >
