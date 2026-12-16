@@ -5,6 +5,68 @@ All notable changes to Beeport are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-16
+
+This is the first release of Beeport V2. In V2, you own your storage. "Storage"
+is a postage batch: a prepaid right to keep data on Swarm. In V1, the Beeport
+server owned the batch. A **Bee node** is a server that runs the Swarm software.
+
+**V2 cannot use storage that you bought in V1.** Use
+[old.beeport.ethswarm.org](https://old.beeport.ethswarm.org/) for uploads to V1
+storage and for its top-ups. Links to V1 files work until their storage expires.
+
+### Added
+
+- **Self-custody storage.** One wallet signature makes a second key in your
+  browser, the "hot key". The hot key owns your storage and signs each upload.
+  It does not go to a server.
+- **Uploads that start in the browser.** The browser divides a file into small
+  parts ("chunks"), signs them, and sends them to a Bee node.
+- **Faster large uploads.** The app sends files of 50 MB or more through
+  WebSocket, a connection that stays open. It supports the Bee 2.8.4 protocol.
+- **Erasure coding in the browser.** This adds spare chunks, so a file stays
+  available when some chunks are lost.
+- **Encrypted backup of the storage state.** The app saves on Swarm which parts
+  of your storage are full. You can then continue on a different device.
+- **Files tab.** It replaces the History tab and reads the expiry dates from the
+  blockchain.
+- **Custom node check.** Settings tests the address of your own Bee node.
+
+### Changed
+
+- New purchases and top-ups use the `StampsRegistryV2` contract at
+  [`0xA1a108E50FdB1aE7848a78577a37f7Bb8F27232f`](https://gnosisscan.io/address/0xA1a108E50FdB1aE7848a78577a37f7Bb8F27232f).
+- The app shows the word "storage" instead of "stamp".
+- V2 needs Bee 2.8.1 or later. We recommend Bee 2.8.4.
+
+### Removed
+
+- The upload server in `backend/`. The app is a static site and sends data
+  directly to a Bee node.
+
+### Fixed
+
+- The nginx example in the gateway guide sent no permission headers in its
+  answer to a preflight. A preflight is the request that a browser sends first,
+  to ask if it can upload to a different site.
+
+## [1.1.12] - 2026-12-16
+
+This is a release of Beeport V1. V1 continues on the `release/v1` branch, and
+Beeport V2 replaces V1 on the `main` branch.
+
+### Changed
+
+- V1 does not sell new storage. The **Buy** tab shows a message with a link to
+  Beeport V2. Uploads and top-ups continue to work for storage that users bought
+  in V1 (#158).
+
+### Removed
+
+- The "Swarm Upload" workflow. It published each new tag to the Swarm feed that
+  V2 uses. A feed is a fixed address on Swarm that points to the newest version
+  of a site. Thus a V1 tag replaced V2 at that address.
+
 ## [1.1.11] - 2026-07-08
 
 ### Added
@@ -63,6 +125,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Resolve `ERR_UNKNOWN_FILE_EXTENSION` for Hardhat scripts on Node 22.
 - Tighten swap timer buffers.
 
+[2.0.0]: https://github.com/ethersphere/beeport/compare/1.1.12...2.0.0
+[1.1.12]: https://github.com/ethersphere/beeport/compare/1.1.11...1.1.12
 [1.1.11]: https://github.com/ethersphere/beeport/compare/1.1.10...1.1.11
 [1.1.10]: https://github.com/ethersphere/beeport/compare/1.1.9...1.1.10
 [1.1.9]: https://github.com/ethersphere/beeport/compare/1.1.8...1.1.9

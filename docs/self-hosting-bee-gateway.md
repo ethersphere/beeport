@@ -112,6 +112,13 @@ server {
         add_header 'Access-Control-Allow-Credentials' 'true'              always;
 
         if ($request_method = 'OPTIONS') {
+            # nginx drops the add_header lines above when a block has its own
+            # add_header. Repeat them here, or the browser blocks each upload
+            # from another origin.
+            add_header 'Access-Control-Allow-Origin'      $cors_origin        always;
+            add_header 'Access-Control-Allow-Methods'     $cors_allow_methods always;
+            add_header 'Access-Control-Allow-Headers'     $cors_allow_headers always;
+            add_header 'Access-Control-Allow-Credentials' 'true'              always;
             add_header 'Access-Control-Max-Age' 1728000;
             add_header 'Content-Type'   'text/plain; charset=utf-8';
             add_header 'Content-Length' 0;
