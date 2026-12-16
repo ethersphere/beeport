@@ -46,6 +46,9 @@ storage and for its top-ups. Links to V1 files work until their storage expires.
 
 ### Fixed
 
+- The app does not let you pay for a top-up of storage that the
+  `StampsRegistryV2` contract does not know. V1 storage is one example. The app
+  shows a link to Beeport V1 instead.
 - The nginx example in the gateway guide sent no permission headers in its
   answer to a preflight. A preflight is the request that a browser sends first,
   to ask if it can upload to a different site.

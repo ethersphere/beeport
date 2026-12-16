@@ -15,6 +15,7 @@
  * (Gnosis mainnet PostageStamp) — see commit message for the JSON-RPC probes.
  */
 
+import { isHash } from 'viem';
 import type { Address, PublicClient } from 'viem';
 
 import {
@@ -273,6 +274,37 @@ export async function fetchRegistryCreatedAt(
     return BigInt(res[2]);
   } catch {
     return null;
+  }
+}
+
+/**
+ * - `registered`: StampsRegistryV2 knows the batch, so `topUpBatch` accepts it.
+ * - `unregistered`: on the Postage Stamp contract but not in the registry, so
+ *   `topUpBatch` reverts with `UnknownBatch`. Usually a V1 batch, but any batch
+ *   created outside the registry looks the same.
+ * - `not-found`: in neither contract (expired and removed, or a wrong id).
+ * - `unknown`: a chain read failed. Never treat this as any of the above.
+ */
+export type TopUpEligibility = 'registered' | 'unregistered' | 'not-found' | 'unknown';
+
+/**
+ * Check whether StampsRegistryV2 can top up a batch. Reads the same
+ * `batchAttribution` record that `topUpBatch` checks on chain. Never throws.
+ */
+export async function checkTopUpEligibility(
+  publicClient: PublicClient,
+  batchId: string
+): Promise<TopUpEligibility> {
+  const id = toLowerHex(batchId);
+  if (!isHash(id)) return 'not-found';
+  const createdAt = await fetchRegistryCreatedAt(publicClient, id);
+  if (createdAt === null) return 'unknown';
+  if (createdAt > 0n) return 'registered';
+  try {
+    const batch = await fetchBatchFromContract(publicClient, id);
+    return batch.exists ? 'unregistered' : 'not-found';
+  } catch {
+    return 'unknown';
   }
 }
 
