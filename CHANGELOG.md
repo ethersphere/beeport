@@ -5,6 +5,23 @@ All notable changes to Beeport are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.12] - 2026-12-16
+
+This is a release of Beeport V1. V1 continues on the `release/v1` branch, and
+Beeport V2 replaces V1 on the `main` branch.
+
+### Changed
+
+- V1 does not sell new storage. The **Buy** tab shows a message with a link to
+  Beeport V2. Uploads and top-ups continue to work for storage that users bought
+  in V1 (#158).
+
+### Removed
+
+- The "Swarm Upload" workflow. It published each new tag to the Swarm feed that
+  V2 uses. A feed is a fixed address on Swarm that points to the newest version
+  of a site. Thus a V1 tag replaced V2 at that address.
+
 ## [1.1.11] - 2026-07-08
 
 ### Added
@@ -63,6 +80,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Resolve `ERR_UNKNOWN_FILE_EXTENSION` for Hardhat scripts on Node 22.
 - Tighten swap timer buffers.
 
+[1.1.12]: https://github.com/ethersphere/beeport/compare/1.1.11...1.1.12
 [1.1.11]: https://github.com/ethersphere/beeport/compare/1.1.10...1.1.11
 [1.1.10]: https://github.com/ethersphere/beeport/compare/1.1.9...1.1.10
 [1.1.9]: https://github.com/ethersphere/beeport/compare/1.1.8...1.1.9
