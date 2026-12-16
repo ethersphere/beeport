@@ -5,6 +5,32 @@ All notable changes to Beeport are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- The app asks for prices through a proxy on the Beeport server. A proxy is a
+  server that passes a request on. Relay, the service that swaps tokens, now
+  needs an API key for each price. An API key is a secret text that identifies
+  the app. The proxy adds the key, so visitors cannot read it. If you host
+  Beeport on your own server, read the
+  [Relay proxy guide](./docs/relay-proxy.md).
+- The app uses version 3 of the Relay API. Relay stops the old version on
+  February 23, 2027.
+- The app sends fewer price requests. It waits until you finish your selection,
+  and it uses a recent price again.
+
+### Fixed
+
+- The app shows the error when a purchase or a top-up fails. Before, it closed
+  the message immediately. The message now stays on the screen until you close
+  it.
+- The app shows a short message when you cancel a request in your wallet.
+- When Relay refuses a price request, the app shows the reason and tries again.
+  Before, it showed "Can't Find Route".
+- The app does not tell you to pay again while Relay can still finish or refund
+  a failed swap.
+
 ## [2.0.0] - 2026-12-16
 
 This is the first release of Beeport V2. In V2, you own your storage. "Storage"
@@ -49,10 +75,6 @@ storage and for its top-ups. Links to V1 files work until their storage expires.
 - The nginx example in the gateway guide sent no permission headers in its
   answer to a preflight. A preflight is the request that a browser sends first,
   to ask if it can upload to a different site.
-- The app shows the error when a purchase or a top-up fails. Before, it closed
-  the message immediately. The message now stays on the screen until you close
-  it.
-- The app shows a short message when you cancel a request in your wallet.
 
 ## [1.1.12] - 2026-12-16
 

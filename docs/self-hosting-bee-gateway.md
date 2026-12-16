@@ -158,6 +158,10 @@ Apply with:
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
+The same server can also give the app its prices. This needs an API key from
+Relay, the service that swaps tokens. See the
+[Relay proxy guide](relay-proxy.md).
+
 ## Bee 2.8.4 and newer: writes from other origins
 
 A write is a `POST`, `PUT`, `PATCH`, or `DELETE` request. Bee 2.8.4 and newer refuse a write that a browser sends from a page on another origin. Bee then answers `403` with the message `cross origin request not allowed`. Bee does not apply this check to reads (`GET`, `HEAD`) or to a preflight. A preflight is the `OPTIONS` request that a browser sends first, to ask if the real request is allowed.
