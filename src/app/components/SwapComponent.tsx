@@ -79,9 +79,12 @@ import {
 import { waitForGatewayBatchSync } from './GatewayChainSync';
 import {
   checkBatchLiveness,
+  checkTopUpEligibility,
   fetchBatchFromContract,
   StorageExpiredError,
+  type TopUpEligibility,
 } from './PostageContract';
+import TopUpBlockedNotice from './TopUpBlockedNotice';
 import { STAMPS_REGISTRY_V2_ADDRESS, STAMPS_REGISTRY_V2_ABI } from './constants';
 import {
   uploadFileClientSide,
@@ -118,6 +121,13 @@ const isArchiveFile = (filename?: string): boolean => {
     filename.toLowerCase().endsWith(ext)
   );
 };
+
+/** Ask the primary Gnosis RPC, then one fallback, before giving up. */
+async function readTopUpEligibility(batchId: string): Promise<TopUpEligibility> {
+  const first = await checkTopUpEligibility(getGnosisPublicClient(0).client as any, batchId);
+  if (first !== 'unknown') return first;
+  return checkTopUpEligibility(getGnosisPublicClient(1).client as any, batchId);
+}
 
 function getFileReferenceUrl(beeApiUrl: string, reference: string, filename?: string): string {
   const base = beeApiUrl.endsWith('/') ? `${beeApiUrl}bzz/` : `${beeApiUrl}/bzz/`;
@@ -282,6 +292,9 @@ const SwapComponent: React.FC = () => {
   const [postageBatchId, setPostageBatchId] = useState<string>('');
   const [topUpBatchId, setTopUpBatchId] = useState<string | null>(null);
   const [isTopUp, setIsTopUp] = useState(false);
+  // Whether StampsRegistryV2 can top up this batch; null while the check runs.
+  const [topUpEligibility, setTopUpEligibility] = useState<TopUpEligibility | null>(null);
+  const [topUpCheckAttempt, setTopUpCheckAttempt] = useState(0);
 
   // Use the token management hook
   const {
@@ -1354,6 +1367,17 @@ const SwapComponent: React.FC = () => {
       });
       if (!selectedToken || !selectedToken.address) {
         throw new Error('Selected token not found');
+      }
+
+      // Check again right before any signature or payment: the registry reverts
+      // a top-up of a batch it does not know, after the user has bought BZZ.
+      if (isTopUp && topUpBatchId) {
+        const eligibility = await readTopUpEligibility(topUpBatchId);
+        if (eligibility !== 'registered') {
+          setTopUpEligibility(eligibility);
+          dismissStatusOverlay();
+          return;
+        }
       }
 
       setStatusMessage({ step: 'Calculation', message: 'Calculating amounts...' });
@@ -2515,7 +2539,17 @@ const SwapComponent: React.FC = () => {
   useEffect(() => {
     // Only fetch if we have a topUpBatchId and we're in top-up mode
     if (topUpBatchId && isTopUp) {
+      let cancelled = false;
       const getStampInfo = async () => {
+        // The batch details unlock the payment button, so load them only for a
+        // batch that the registry can top up.
+        setTopUpEligibility(null);
+        setOriginalStampInfo(null);
+        const eligibility = await readTopUpEligibility(topUpBatchId);
+        if (cancelled) return;
+        setTopUpEligibility(eligibility);
+        if (eligibility !== 'registered') return;
+
         let stampInfo = await fetchStampInfoForComponent(topUpBatchId);
         if (!stampInfo) {
           // Gateway down / not indexed yet: fall back to the Postage Stamp
@@ -2541,6 +2575,7 @@ const SwapComponent: React.FC = () => {
             console.warn('On-chain lookup for top-up batch failed:', err);
           }
         }
+        if (cancelled) return;
         if (stampInfo) {
           console.log('Fetched original stamp info:', stampInfo);
           setOriginalStampInfo(stampInfo);
@@ -2557,8 +2592,11 @@ const SwapComponent: React.FC = () => {
       };
 
       getStampInfo();
+      return () => {
+        cancelled = true;
+      };
     }
-  }, [topUpBatchId, isTopUp, fetchStampInfoForComponent]);
+  }, [topUpBatchId, isTopUp, fetchStampInfoForComponent, topUpCheckAttempt]);
 
   // Calculate amount for topping up an existing batch
   const calculateTopUpAmount = (originalDepth: number) => {
@@ -2643,7 +2681,18 @@ const SwapComponent: React.FC = () => {
         </button>
       </div>
 
-      {!showHelp && !showStampList && !showUploadHistory ? (
+      {!showHelp &&
+      !showStampList &&
+      !showUploadHistory &&
+      topUpBatchId &&
+      topUpEligibility &&
+      topUpEligibility !== 'registered' ? (
+        <TopUpBlockedNotice
+          batchId={topUpBatchId}
+          reason={topUpEligibility}
+          onRetry={() => setTopUpCheckAttempt(n => n + 1)}
+        />
+      ) : !showHelp && !showStampList && !showUploadHistory ? (
         <>
           {/* ── Self-custody info panel (always-on; SWIP §Client-side stamping mode α) */}
           {!hotKey && !cachedHotKeyAddress && (
