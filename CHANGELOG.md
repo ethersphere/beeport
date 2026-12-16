@@ -49,6 +49,10 @@ storage and for its top-ups. Links to V1 files work until their storage expires.
 - The nginx example in the gateway guide sent no permission headers in its
   answer to a preflight. A preflight is the request that a browser sends first,
   to ask if it can upload to a different site.
+- The app shows the error when a purchase or a top-up fails. Before, it closed
+  the message immediately. The message now stays on the screen until you close
+  it.
+- The app shows a short message when you cancel a request in your wallet.
 
 ## [1.1.12] - 2026-12-16
 
