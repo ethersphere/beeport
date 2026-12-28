@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Before, it showed "Can't Find Route".
 - The app does not tell you to pay again while Relay can still finish or refund
   a failed swap.
+- The app does not let you pay for a top-up of storage that the
+  `StampsRegistryV2` contract does not know. V1 storage is one example. The app
+  shows a link to Beeport V1 instead.
 
 ## [2.0.0] - 2026-12-16
 
