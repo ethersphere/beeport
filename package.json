@@ -1,6 +1,6 @@
 {
   "name": "beeport",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": true,
   "description": "Solutions for buying Bzz and obtaining postage stamps in multichain environment",
   "repository": {
