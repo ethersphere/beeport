@@ -33,6 +33,16 @@ export const STAMPS_REGISTRY_V2_ADDRESS =
 export const DEFAULT_BEE_API_URL =
   process.env.NEXT_PUBLIC_DEFAULT_BEE_API_URL || 'https://beeport.xyz';
 
+/** Relay's public API. Used directly for status checks, which need no key. */
+export const RELAY_API_URL = 'https://api.relay.link';
+
+/**
+ * Relay quotes need an API key. This proxy adds it on the server, so the key
+ * is never in the app. See docs/relay-proxy.md.
+ */
+export const RELAY_QUOTE_URL =
+  process.env.NEXT_PUBLIC_RELAY_QUOTE_URL || 'https://beeport.ethswarm.org/relay/quote/v3';
+
 /** Beeport V1, which keeps serving V1 storage until the last V1 batch expires. */
 export const BEEPORT_V1_URL =
   process.env.NEXT_PUBLIC_BEEPORT_V1_URL || 'https://old.beeport.ethswarm.org/';
@@ -60,6 +70,9 @@ export const GAS_TOPUP_AMOUNT_USD = '1000000'; // $1 in USD decimal format (1000
 
 // Relay and timing configuration
 export const RELAY_TIMER_BUFFER_SECONDS = 5; // Buffer added to estimated time for timer display
+export const RELAY_ESTIMATE_DEBOUNCE_MS = 600; // Wait for the user to stop changing the form
+export const RELAY_ESTIMATE_RETRY_MS = 20_000; // Next estimate after the price service refused one
+export const RELAY_ESTIMATE_CACHE_MS = 60_000; // Reuse an estimate for the same request
 export const RELAY_STATUS_CHECK_INTERVAL_MS = 5000; // 5 seconds between status checks
 export const RELAY_STATUS_MAX_ATTEMPTS = 24; // Maximum status check attempts for valid statuses (2 minutes)
 export const TRANSACTION_TIMEOUT_MS = 300000; // Transaction receipt timeout (5 minutes)

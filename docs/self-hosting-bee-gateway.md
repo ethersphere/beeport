@@ -97,8 +97,15 @@ server {
     # Optional: serve the static Beeport export from /var/www/beeport/out
     root /var/www/beeport/out/;
     index index.html;
+    # A missing script must be a 404. If nginx sends the page in its place, a
+    # CDN can store the page under the address of the script.
+    location /_next/static/ {
+        try_files $uri =404;
+    }
     location / {
         try_files $uri /index.html;
+        # Browsers ask for the new page after each release.
+        add_header Cache-Control "no-cache" always;
     }
 
     # Single CORS-aware proxy block reused for every Bee endpoint.
@@ -157,6 +164,10 @@ Apply with:
 ```bash
 sudo nginx -t && sudo systemctl reload nginx
 ```
+
+The same server can also give the app its prices. This needs an API key from
+Relay, the service that swaps tokens. See the
+[Relay proxy guide](relay-proxy.md).
 
 ## Bee 2.8.4 and newer: writes from other origins
 
