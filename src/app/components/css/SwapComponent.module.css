@@ -271,6 +271,21 @@
   font-size: 14px;
 }
 
+.topUpNotice {
+  padding: 16px;
+  line-height: 1.5;
+}
+
+.topUpNotice p {
+  margin-bottom: 8px;
+}
+
+.topUpNotice a.button {
+  display: block;
+  text-align: center;
+  text-decoration: none;
+}
+
 .success {
   color: #3fb950;
 }
