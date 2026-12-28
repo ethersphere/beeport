@@ -97,8 +97,15 @@ server {
     # Optional: serve the static Beeport export from /var/www/beeport/out
     root /var/www/beeport/out/;
     index index.html;
+    # A missing script must be a 404. If nginx sends the page in its place, a
+    # CDN can store the page under the address of the script.
+    location /_next/static/ {
+        try_files $uri =404;
+    }
     location / {
         try_files $uri /index.html;
+        # Browsers ask for the new page after each release.
+        add_header Cache-Control "no-cache" always;
     }
 
     # Single CORS-aware proxy block reused for every Bee endpoint.
