@@ -5,6 +5,9 @@ import {
   DEFAULT_SLIPPAGE,
   GAS_TOPUP_THRESHOLD_XDAI,
   GAS_TOPUP_AMOUNT_USD,
+  RELAY_API_URL,
+  RELAY_ESTIMATE_CACHE_MS,
+  RELAY_QUOTE_URL,
   RELAY_STATUS_CHECK_INTERVAL_MS,
   RELAY_STATUS_MAX_ATTEMPTS,
   STAMPS_REGISTRY_V2_ADDRESS,
@@ -49,7 +52,10 @@ export const RELAY_ERROR_MESSAGES: Record<string, string> = {
   SANCTIONED_CURRENCY: 'This token is restricted and cannot be traded.',
   SANCTIONED_WALLET_ADDRESS: 'This wallet address is restricted from trading.',
   SWAP_IMPACT_TOO_HIGH: 'Price impact is too high for this swap. Try a smaller amount.',
+  RATE_LIMITED: 'Too many price requests right now. Try again in a minute.',
+  SERVICE_UNAVAILABLE: 'The swap service is not available right now. Try again later.',
   UNAUTHORIZED: 'Authentication required. Please connect your wallet.',
+  UNAUTHORIZED_QUOTE: 'The swap service is not available right now. Try again later.',
   UNSUPPORTED_CHAIN: 'This blockchain is not supported. Please select a different chain.',
   UNSUPPORTED_CURRENCY: 'This token is not supported. Please select a different token.',
   UNSUPPORTED_EXECUTION_TYPE: 'This transaction type is not supported.',
@@ -193,70 +199,114 @@ export interface RelayQuoteRequest {
     value: string;
     data: string;
   }>;
+  /** Total gas for all `txs` together. */
+  txsGasLimit?: number;
   slippageTolerance?: string;
   refundOnOrigin?: boolean;
   topupGas?: boolean;
   topupGasAmount?: string;
 }
 
+interface RelayCurrencyAmount {
+  currency: any;
+  amount: string;
+  amountFormatted: string;
+  /** `null` when Relay has no USD price for the currency. */
+  amountUsd: string | null;
+}
+
+/** The parts of a `POST /quote/v3` answer that the app reads. */
 export interface RelayQuoteResponse {
+  requestId: string;
   steps: Array<{
     id: string;
     action: string;
     description: string;
     kind: string;
-    requestId?: string;
-    items: Array<{
-      status: string;
-      data: {
-        from: string;
-        to: string;
-        data: string;
-        value: string;
-        gas?: string;
-        maxFeePerGas?: string;
-        maxPriorityFeePerGas?: string;
-        chainId: number;
-      };
-      check?: {
-        endpoint: string;
-        method: string;
-      };
-    }>;
+    status: string;
+    data?: {
+      from: string;
+      to: string;
+      data: string;
+      value: string;
+      gas?: string;
+      maxFeePerGas?: string;
+      maxPriorityFeePerGas?: string;
+      chainId: number;
+    };
+    check?: {
+      endpoint: string;
+      method: string;
+    };
   }>;
-  fees: {
-    gas: {
-      currency: any;
-      amount: string;
-      amountFormatted: string;
-      amountUsd: string;
-    };
-    relayer: {
-      currency: any;
-      amount: string;
-      amountFormatted: string;
-      amountUsd: string;
-    };
-    // ... other fee types
-  };
   details: {
-    currencyIn: {
-      currency: any;
-      amount: string;
-      amountFormatted: string;
-      amountUsd: string;
-    };
-    currencyOut: {
-      currency: any;
-      amount: string;
-      amountFormatted: string;
-      amountUsd: string;
-    };
+    currencyIn: RelayCurrencyAmount;
+    currencyOut: RelayCurrencyAmount;
     timeEstimate: number;
     // ... other details
   };
 }
 
+/** A refused or failed quote request. */
+export class RelayQuoteError extends Error {
+  readonly errorCode?: string;
+  /** The request can work later without a change: a limit or a server problem. */
+  readonly temporary: boolean;
+  constructor(message: string, temporary: boolean, errorCode?: string) {
+    super(message);
+    this.name = 'RelayQuoteError';
+    this.temporary = temporary;
+    this.errorCode = errorCode;
+  }
+}
+
+/**
+ * Ask for a quote through the proxy. Only a server problem is tried again: a
+ * second request cannot change a refusal, and all users share one limit.
+ */
+async function requestRelayQuote(
+  body: RelayQuoteRequest,
+  name: string,
+  maxAttempts: number
+): Promise<RelayQuoteResponse> {
+  const result = await performWithRetry<RelayQuoteResponse | RelayQuoteError>(
+    async () => {
+      let response: Response;
+      try {
+        response = await fetch(RELAY_QUOTE_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+      } catch {
+        throw new RelayQuoteError(RELAY_ERROR_MESSAGES.SERVICE_UNAVAILABLE, true);
+      }
+      if (response.ok) return (await response.json()) as RelayQuoteResponse;
+
+      const errorText = await response.text();
+      console.error(`Relay refused the quote (${response.status}):`, errorText);
+      // The proxy also answers 429 itself, without a JSON body.
+      if (response.status === 429) {
+        return new RelayQuoteError(RELAY_ERROR_MESSAGES.RATE_LIMITED, true, 'RATE_LIMITED');
+      }
+      // 401, 403, 404 and 405 are about the key or the proxy, not the request.
+      if ([401, 403, 404, 405].includes(response.status)) {
+        return new RelayQuoteError(RELAY_ERROR_MESSAGES.SERVICE_UNAVAILABLE, true);
+      }
+      if (response.status >= 500) {
+        throw new RelayQuoteError(RELAY_ERROR_MESSAGES.SERVICE_UNAVAILABLE, true);
+      }
+      const { userMessage, errorCode } = parseRelayError(errorText);
+      return new RelayQuoteError(userMessage, false, errorCode);
+    },
+    name,
+    undefined,
+    maxAttempts,
+    500
+  );
+  if (result instanceof RelayQuoteError) throw result;
+  return result;
+}
 
 /**
  * Optional escape-hatch passed by the caller. Returns `true` if the desired
@@ -317,118 +367,105 @@ export const executeRelaySteps = async (
       message: getUserFriendlyMessage(step.id, step.description),
     });
 
-    // Skip steps with no items or empty items array
-    if (!step.items || step.items.length === 0) {
-      console.log(`⏭️ Skipping step ${step.id} - no items to process`);
+    if (step.status === 'complete') {
+      console.log(`✅ Step ${step.id} already complete, skipping`);
       continue;
     }
 
-    // Process each item in the step
-    for (let j = 0; j < step.items.length; j++) {
-      const item = step.items[j];
-      console.log(`📝 Processing item ${j + 1}/${step.items.length} in step ${step.id}`);
-
-      // Skip completed items
-      if (item.status === 'complete') {
-        console.log(`✅ Item ${j + 1} already complete, skipping`);
-        continue;
+    if (step.data) {
+      if (step.kind !== 'transaction') {
+        throw new Error(`Step ${step.id} failed: unsupported step type '${step.kind}'`);
       }
+      const tx = step.data;
+      console.log('💫 Executing transaction:', {
+        to: tx.to,
+        value: tx.value,
+        chainId: tx.chainId,
+        gas: tx.gas,
+      });
 
-      // Handle incomplete items with data
-      if (item.status === 'incomplete' && item.data) {
-        console.log('💫 Executing transaction:', {
-          to: item.data.to,
-          value: item.data.value,
-          chainId: item.data.chainId,
-          gas: item.data.gas,
+      try {
+        // Execute the transaction with proper error handling
+        const txHash = await walletClient.sendTransaction({
+          to: tx.to as `0x${string}`,
+          data: tx.data as `0x${string}`,
+          value: BigInt(tx.value || '0'),
+          gas: tx.gas ? BigInt(tx.gas) : undefined,
+          maxFeePerGas: tx.maxFeePerGas ? BigInt(tx.maxFeePerGas) : undefined,
+          maxPriorityFeePerGas: tx.maxPriorityFeePerGas
+            ? BigInt(tx.maxPriorityFeePerGas)
+            : undefined,
+          chain: { id: tx.chainId },
         });
 
-        try {
-          // Execute the transaction with proper error handling
-          const txHash = await walletClient.sendTransaction({
-            to: item.data.to as `0x${string}`,
-            data: item.data.data as `0x${string}`,
-            value: BigInt(item.data.value || '0'),
-            gas: item.data.gas ? BigInt(item.data.gas) : undefined,
-            maxFeePerGas: item.data.maxFeePerGas ? BigInt(item.data.maxFeePerGas) : undefined,
-            maxPriorityFeePerGas: item.data.maxPriorityFeePerGas
-              ? BigInt(item.data.maxPriorityFeePerGas)
-              : undefined,
-            chain: { id: item.data.chainId },
-          });
+        console.log(`✅ Transaction sent: ${txHash}`);
 
-          console.log(`✅ Transaction sent: ${txHash}`);
+        // Wait for transaction confirmation
+        setStatusMessage({
+          step: step.id,
+          message: `Waiting for transaction confirmation...`,
+        });
 
-          // Wait for transaction confirmation
-          setStatusMessage({
-            step: step.id,
-            message: `Waiting for transaction confirmation...`,
-          });
+        const receipt = await publicClient.waitForTransactionReceipt({
+          hash: txHash,
+          timeout: TRANSACTION_TIMEOUT_MS,
+          pollingInterval: getPollingInterval(tx.chainId),
+        });
 
-          const receipt = await publicClient.waitForTransactionReceipt({
-            hash: txHash,
-            timeout: TRANSACTION_TIMEOUT_MS,
-            pollingInterval: getPollingInterval(item.data.chainId),
-          });
+        if (receipt.status === 'success') {
+          console.log(`✅ Transaction confirmed: ${txHash}`);
 
-          if (receipt.status === 'success') {
-            console.log(`✅ Transaction confirmed: ${txHash}`);
-
-            // Start timer after first transaction confirmation
-            if (!timerStarted && onTransactionConfirmed) {
-              onTransactionConfirmed();
-              timerStarted = true;
-            }
-
-            // If there's a check endpoint, monitor the Relay status
-            if (item.check) {
-              setStatusMessage({
-                step: step.id,
-                message: `Transaction confirmed, monitoring status...`,
-              });
-
-              await monitorRelayStatus(
-                item.check.endpoint,
-                setStatusMessage,
-                step.id,
-                verifyOnChainSuccess
-              );
-            }
-          } else {
-            throw new Error(`Transaction failed: ${txHash}`);
+          // Start timer after first transaction confirmation
+          if (!timerStarted && onTransactionConfirmed) {
+            onTransactionConfirmed();
+            timerStarted = true;
           }
-        } catch (error) {
-          console.error(`❌ Failed to execute step ${step.id}, item ${j + 1}:`, error);
 
-          // Provide more detailed error information
-          const errorMessage = error instanceof Error ? error.message : String(error);
-          setStatusMessage({
-            step: 'Error',
-            message: `Step ${step.id} failed`,
-            error: errorMessage,
-            isError: true,
-          });
+          // If there's a check endpoint, monitor the Relay status
+          if (step.check) {
+            setStatusMessage({
+              step: step.id,
+              message: `Transaction confirmed, monitoring status...`,
+            });
 
-          throw new Error(`Step ${step.id} failed: ${errorMessage}`);
+            await monitorRelayStatus(
+              step.check.endpoint,
+              setStatusMessage,
+              step.id,
+              verifyOnChainSuccess
+            );
+          }
+        } else {
+          throw new Error(`Transaction failed: ${txHash}`);
         }
-      } else if (item.status === 'incomplete' && !item.data) {
-        // Handle items that need polling (data might be missing initially)
-        console.log(`⏳ Item ${j + 1} has no data, polling may be required`);
+      } catch (error) {
+        console.error(`❌ Failed to execute step ${step.id}:`, error);
 
-        if (item.check) {
-          setStatusMessage({
-            step: step.id,
-            message: `Waiting for step data...`,
-          });
+        // Provide more detailed error information
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        setStatusMessage({
+          step: 'Error',
+          message: `Step ${step.id} failed`,
+          error: errorMessage,
+          isError: true,
+        });
 
-          await monitorRelayStatus(
-            item.check.endpoint,
-            setStatusMessage,
-            step.id,
-            verifyOnChainSuccess
-          );
-        }
+        throw new Error(`Step ${step.id} failed: ${errorMessage}`);
       }
+    } else if (step.check) {
+      // Data might be missing initially
+      console.log(`⏳ Step ${step.id} has no data, polling`);
+      setStatusMessage({
+        step: step.id,
+        message: `Waiting for step data...`,
+      });
+
+      await monitorRelayStatus(
+        step.check.endpoint,
+        setStatusMessage,
+        step.id,
+        verifyOnChainSuccess
+      );
     }
   }
 
@@ -436,54 +473,28 @@ export const executeRelaySteps = async (
 };
 
 /**
- * Status returned by Relay's `/intents/status` endpoint.
+ * Status returned by Relay's `/intents/status/v3` endpoint:
  *
- * Two API versions exist in the wild and Relay has populated different status
- * sets in each — both endpoints can show up depending on which `check.endpoint`
- * a particular quote step uses. We handle the union of both:
- *
- *  v1 (`/intents/status`)
- *    - failure  → quote failed, no fill
- *    - fallback → fill failed and **refund has been issued** (terminal)
- *    - pending  → indexed, fill in flight
- *    - received → seen but not yet indexed
- *    - success  → filled
- *
- *  v3 (`/intents/status/v3`)
  *    - waiting     → awaiting deposit confirmation
  *    - depositing  → deposit confirmed via /execute, fill pending
  *    - pending     → deposit confirmed, fill pending
  *    - submitted   → destination tx submitted by solver
- *    - success     → destination fill confirmed
- *    - delayed     → fill is delayed but still in progress
- *    - refunded    → refund completed (terminal — equivalent to v1 `fallback`)
- *    - failure     → unsuccessful, no refund issued (rare)
+ *    - success     → destination fill confirmed (final)
+ *    - refund      → deposit refunded on the origin chain (final)
+ *    - failure     → fill failed. NOT final: Relay can still retry or refund it,
+ *                    unless `refundFailReason` holds a real reason.
  *
  * Anything else we treat as "still in progress" with a bounded attempt counter
  * so an unrecognised status added by Relay later doesn't cause infinite polling
  * but also doesn't cause spurious failures.
  */
-type RelayInProgressStatus =
-  | 'waiting'
-  | 'received'
-  | 'depositing'
-  | 'pending'
-  | 'submitted'
-  | 'delayed'
-  | 'unknown';
-
-const RELAY_INPROGRESS_STATUSES: ReadonlySet<RelayInProgressStatus> = new Set([
+const RELAY_INPROGRESS_STATUSES: ReadonlySet<string> = new Set([
   'waiting',
-  'received',
   'depositing',
   'pending',
   'submitted',
-  'delayed',
-  'unknown',
+  'failure',
 ]);
-
-const RELAY_TERMINAL_REFUND_STATUSES = new Set(['fallback', 'refunded', 'refund']);
-const RELAY_TERMINAL_FAILURE_STATUSES = new Set(['failure', 'failed']);
 
 const formatHashes = (hashes: unknown): string =>
   Array.isArray(hashes) && hashes.length > 0 ? (hashes as string[]).join(', ') : '(none yet)';
@@ -496,11 +507,9 @@ const formatHashes = (hashes: unknown): string =>
  *  - `success` is a terminal success; we additionally treat any state where
  *    `verifyOnChainSuccess` returns `true` as success, in case Relay's status
  *    lags behind the actual on-chain fill.
- *  - `fallback` (v1) and `refunded` (v3) are recognised as **refund signals**.
- *    Previously these fell into a `default` branch and caused the UI to spin
- *    forever. We now check `verifyOnChainSuccess` first — Relay sometimes
- *    reports `fallback` (with a tiny refund tx of unused inventory on the
- *    origin chain) even when the destination fill landed cleanly. If the
+ *  - `refund` is a **refund signal**. We check `verifyOnChainSuccess` first —
+ *    Relay sometimes reports a refund (a tiny refund tx of unused inventory on
+ *    the origin chain) even when the destination fill landed cleanly. If the
  *    on-chain end state is observed, we promote to success; otherwise we
  *    throw a real refund error including the destination tx hash so users
  *    can inspect it on Gnosisscan.
@@ -536,7 +545,7 @@ const monitorRelayStatus = async (
 
   while (attempts < maxAttempts) {
     try {
-      const response = await fetch(`https://api.relay.link${statusEndpoint}`, {
+      const response = await fetch(`${RELAY_API_URL}${statusEndpoint}`, {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
@@ -569,13 +578,12 @@ const monitorRelayStatus = async (
         return;
       }
 
-      if (RELAY_TERMINAL_REFUND_STATUSES.has(status)) {
-        // 'fallback'/'refunded' = Relay says it issued a refund. BUT some
-        // routes (notably cross-chain → SushiSwap-on-Gnosis → BZZ + custom
-        // `txs[]` post-action) emit `fallback` even when the destination
-        // fill succeeded — Relay just refunded a tiny dust amount of unused
-        // inventory on the origin chain and tagged the whole order as
-        // fallback. So before declaring failure, give the on-chain check a
+      if (status === 'refund') {
+        // Relay says it issued a refund. BUT some routes (notably cross-chain
+        // → SushiSwap-on-Gnosis → BZZ + custom `txs[]` post-action) reported a
+        // refund even when the destination fill succeeded — Relay just
+        // refunded a tiny dust amount of unused inventory on the origin chain.
+        // So before declaring failure, give the on-chain check a
         // few tries to catch up — destination fills can land a few seconds
         // after the status flips.
         if (verifyOnChainSuccess) {
@@ -608,29 +616,28 @@ const monitorRelayStatus = async (
         );
       }
 
-      if (RELAY_TERMINAL_FAILURE_STATUSES.has(status)) {
+      const refundFailReason = statusData?.refundFailReason;
+      if (status === 'failure' && refundFailReason && refundFailReason !== 'N/A') {
         console.error(`❌ Relay reported failure for step ${stepId}${details}`);
         throw new Error(
-          `Cross-chain swap failed${
-            statusData?.details ? ` (${statusData.details})` : ''
-          }. Please retry shortly.`
+          `Cross-chain swap failed and Relay could not refund it automatically (${refundFailReason}). ` +
+            `Contact Relay support with your transaction hash before you try again.`
         );
       }
 
-      if (RELAY_INPROGRESS_STATUSES.has(status as RelayInProgressStatus) || status === '') {
+      if (RELAY_INPROGRESS_STATUSES.has(status) || status === '') {
         inProgressCount++;
         const friendly = (() => {
           switch (status) {
             case 'waiting':
-            case 'received':
               return 'Confirming your transaction...';
             case 'depositing':
             case 'pending':
               return 'Processing cross-chain transfer...';
             case 'submitted':
               return 'Solver submitted destination transaction...';
-            case 'delayed':
-              return 'Fill is delayed but still in progress...';
+            case 'failure':
+              return 'The swap failed. Waiting for Relay to retry or refund it...';
             default:
               return 'Waiting for transaction to be indexed...';
           }
@@ -649,7 +656,7 @@ const monitorRelayStatus = async (
           throw new Error(
             `Relay is still '${status || 'unknown'}' after ${
               (maxInProgressAttempts * RELAY_STATUS_CHECK_INTERVAL_MS) / 1000
-            }s. The fill may still complete — check your wallet shortly.`
+            }s. The fill may still complete — check your wallet before you pay again.`
           );
         }
       } else {
@@ -766,29 +773,10 @@ export const getRelayBridgeOnlyToBzzQuote = async ({
     ...(shouldTopupGas && { topupGasAmount: GAS_TOPUP_AMOUNT_USD }),
   };
 
-  const relayQuoteResponse = await performWithRetry(
-    async () => {
-      console.log('🌐 Relay self-custody bridge-only request:', relayQuoteRequest);
-      const response = await fetch('https://api.relay.link/quote', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(relayQuoteRequest),
-      });
-      if (!response.ok) {
-        const errorText = await response.text();
-        const { userMessage, errorCode } = parseRelayError(errorText);
-        const err = new Error(userMessage);
-        (err as any).relayErrorCode = errorCode;
-        (err as any).originalError = errorText;
-        throw err;
-      }
-      const data = await response.json();
-      return data as RelayQuoteResponse;
-    },
+  const relayQuoteResponse = await requestRelayQuote(
+    relayQuoteRequest,
     `getRelayBridgeOnlyToBzzQuote-${isForEstimation ? 'estimation' : 'execution'}`,
-    undefined,
-    isForEstimation ? 3 : 5,
-    500
+    isForEstimation ? 2 : 3
   );
 
   const totalAmountUSD = Number(relayQuoteResponse.details.currencyIn.amountUsd || 0);
@@ -868,6 +856,9 @@ export interface RelayBuyStampQuoteParams {
  */
 const REGISTRY_TXS_GAS_LIMIT = 1_500_000;
 
+/** Recent estimates, so a user who compares options does not ask twice. */
+const estimateCache = new Map<string, { at: number; quote: RelayQuoteResponse }>();
+
 export const getRelayBuyStampQuote = async ({
   selectedChainId,
   fromToken,
@@ -913,9 +904,7 @@ export const getRelayBuyStampQuote = async ({
     approvalType,
   });
 
-  const relayQuoteRequest: RelayQuoteRequest & {
-    txsGasLimit?: number;
-  } = {
+  const relayQuoteRequest: RelayQuoteRequest = {
     user: address,
     // The recipient is the address Relay treats as the receiver of any swap
     // surplus / refund. Even though the multicaller temporarily holds BZZ
@@ -936,37 +925,21 @@ export const getRelayBuyStampQuote = async ({
     ...(shouldTopupGas && { topupGasAmount: GAS_TOPUP_AMOUNT_USD }),
   };
 
-  const relayQuoteResponse = await performWithRetry(
-    async () => {
-      console.log('🌐 Relay one-shot buy-stamp request:', {
-        ...relayQuoteRequest,
-        txs: relayQuoteRequest.txs?.map(t => ({
-          to: t.to,
-          value: t.value,
-          dataLen: t.data.length,
-        })),
-      });
-      const response = await fetch('https://api.relay.link/quote', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(relayQuoteRequest),
-      });
-      if (!response.ok) {
-        const errorText = await response.text();
-        const { userMessage, errorCode } = parseRelayError(errorText);
-        const err = new Error(userMessage);
-        (err as any).relayErrorCode = errorCode;
-        (err as any).originalError = errorText;
-        throw err;
-      }
-      const data = await response.json();
-      return data as RelayQuoteResponse;
-    },
-    `getRelayBuyStampQuote-${isForEstimation ? 'estimation' : 'execution'}`,
-    undefined,
-    isForEstimation ? 3 : 5,
-    500
-  );
+  // A payment always gets a new quote. An estimate only shows a price, so the
+  // nonce inside `txs` does not matter for the key.
+  const cacheKey = JSON.stringify({ ...relayQuoteRequest, txs: undefined, depth });
+  const cached = isForEstimation ? estimateCache.get(cacheKey) : undefined;
+  const relayQuoteResponse =
+    cached && Date.now() - cached.at < RELAY_ESTIMATE_CACHE_MS
+      ? cached.quote
+      : await requestRelayQuote(
+          relayQuoteRequest,
+          `getRelayBuyStampQuote-${isForEstimation ? 'estimation' : 'execution'}`,
+          isForEstimation ? 2 : 3
+        );
+  if (isForEstimation && relayQuoteResponse !== cached?.quote) {
+    estimateCache.set(cacheKey, { at: Date.now(), quote: relayQuoteResponse });
+  }
 
   const totalAmountUSD = Number(relayQuoteResponse.details.currencyIn.amountUsd || 0);
   if (setEstimatedTime && relayQuoteResponse.details.timeEstimate) {
@@ -982,7 +955,7 @@ export const getRelayBuyStampQuote = async ({
     );
   }
   console.log(
-    `✅ One-shot Relay buy-stamp quote: $${totalAmountUSD.toFixed(2)}, steps: ${relayQuoteResponse.steps.length}, txs: ${txs.length}, registry: ${STAMPS_REGISTRY_V2_ADDRESS}, requestId: ${relayQuoteResponse.steps?.[0]?.requestId ?? 'n/a'}`
+    `✅ One-shot Relay buy-stamp quote: $${totalAmountUSD.toFixed(2)}, steps: ${relayQuoteResponse.steps.length}, txs: ${txs.length}, registry: ${STAMPS_REGISTRY_V2_ADDRESS}, requestId: ${relayQuoteResponse.requestId}`
   );
 
   return { relayQuoteResponse, totalAmountUSD };

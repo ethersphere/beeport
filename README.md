@@ -173,6 +173,7 @@ dd if=/dev/urandom of=1GB.bin bs=64M count=16 iflag=fullblock
 ### Cross-Chain Integration
 
 - **Relay API**: Handles all cross-chain swaps and gas forwarding
+- **Relay proxy**: Adds the Relay API key to each price request on the server. See the [Relay proxy guide](docs/relay-proxy.md)
 - **Smart Contracts**: Direct interaction with Swarm postage stamp registry on Gnosis chain
 - **Gas Optimization**: Conditional gas top-up based on destination chain balance
 

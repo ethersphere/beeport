@@ -26,6 +26,8 @@ import {
   MIN_TOKEN_BALANCE_USD,
   LIFI_API_KEY,
   FILE_SIZE_CONFIG,
+  RELAY_ESTIMATE_DEBOUNCE_MS,
+  RELAY_ESTIMATE_RETRY_MS,
 } from './constants';
 
 import HelpSection from './HelpSection';
@@ -54,6 +56,7 @@ import { useTimer } from './TimerUtils';
 import {
   getRelayBridgeOnlyToBzzQuote,
   getRelayBuyStampQuote,
+  RelayQuoteError,
   executeRelaySteps,
   parseRelayError,
 } from './RelayQuotes';
@@ -217,6 +220,10 @@ const SwapComponent: React.FC = () => {
   const [isChainsLoading, setIsChainsLoading] = useState(true);
   const [liquidityError, setLiquidityError] = useState<boolean>(false);
   const [aggregatorDown, setAggregatorDown] = useState<boolean>(false);
+  // The price service refused the last estimate for now (a limit or a server
+  // problem). Each change of `priceRetry` asks for the estimate again.
+  const [priceUnavailable, setPriceUnavailable] = useState<string | null>(null);
+  const [priceRetry, setPriceRetry] = useState(0);
   const [insufficientFunds, setInsufficientFunds] = useState<boolean>(false);
   const [isPriceEstimating, setIsPriceEstimating] = useState(false);
   const [isDistributing, setIsDistributing] = useState(false);
@@ -526,7 +533,9 @@ const SwapComponent: React.FC = () => {
     setTotalUsdAmount(null);
     setLiquidityError(false);
     setAggregatorDown(false);
+    setPriceUnavailable(null);
     setIsPriceEstimating(true);
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
     // Cancel any previous price estimate operations
     if (priceEstimateAbortControllerRef.current) {
@@ -638,6 +647,12 @@ const SwapComponent: React.FC = () => {
           console.error('Error estimating price:', error);
           setTotalUsdAmount(null);
 
+          if (error instanceof RelayQuoteError && error.temporary) {
+            setPriceUnavailable(error.message);
+            timer = setTimeout(() => setPriceRetry(n => n + 1), RELAY_ESTIMATE_RETRY_MS);
+            return;
+          }
+
           // Parse Relay-specific errors for better error categorization
           const { userMessage, errorCode } = parseRelayError(error);
 
@@ -690,7 +705,7 @@ const SwapComponent: React.FC = () => {
     };
 
     if (selectedDays) {
-      updatePriceEstimate();
+      timer = setTimeout(updatePriceEstimate, RELAY_ESTIMATE_DEBOUNCE_MS);
     } else {
       // If no days selected, still reset the loading state
       setIsPriceEstimating(false);
@@ -698,13 +713,14 @@ const SwapComponent: React.FC = () => {
 
     // Cleanup: abort any pending operations when the effect is cleaned up
     return () => {
+      clearTimeout(timer);
       if (priceEstimateAbortControllerRef.current) {
         priceEstimateAbortControllerRef.current.abort();
         priceEstimateAbortControllerRef.current = null;
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [swarmConfig.swarmBatchTotal]);
+  }, [swarmConfig.swarmBatchTotal, priceRetry]);
 
   // Initialize LiFi function
   const initializeLiFi = useCallback(() => {
@@ -1268,6 +1284,14 @@ const SwapComponent: React.FC = () => {
       };
       if (err instanceof StorageExpiredError) {
         showFailure('This storage has expired', err.message);
+        return;
+      }
+      if (err instanceof RelayQuoteError) {
+        // The quote comes before any payment.
+        showFailure(
+          isTopUp ? 'Top-up failed' : 'Purchase failed',
+          `${err.message} Nothing was charged.`
+        );
         return;
       }
       if (isTopUp) {
@@ -2826,6 +2850,12 @@ const SwapComponent: React.FC = () => {
             </p>
           )}
 
+          {selectedDays && priceUnavailable && (
+            <p className={styles.priceInfo} role="status">
+              {priceUnavailable} The price loads again automatically.
+            </p>
+          )}
+
           <div className={styles.buttonContainer}>
             <button
               className={`${styles.button} ${
@@ -2835,6 +2865,7 @@ const SwapComponent: React.FC = () => {
                       !fromToken ||
                       liquidityError ||
                       aggregatorDown ||
+                      priceUnavailable ||
                       insufficientFunds
                     ? styles.buttonDisabled
                     : ''
@@ -2845,6 +2876,7 @@ const SwapComponent: React.FC = () => {
                   !fromToken ||
                   liquidityError ||
                   aggregatorDown ||
+                  !!priceUnavailable ||
                   insufficientFunds ||
                   isPriceEstimating ||
                   (isTopUp && !originalStampInfo))
@@ -2861,6 +2893,8 @@ const SwapComponent: React.FC = () => {
                 'No Token Available'
               ) : isPriceEstimating ? (
                 'Calculating Cost...'
+              ) : priceUnavailable ? (
+                'Price not available'
               ) : aggregatorDown ? (
                 'LIFI Router Error: Please try later'
               ) : liquidityError ? (
