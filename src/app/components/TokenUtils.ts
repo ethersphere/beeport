@@ -4,7 +4,7 @@ import {
   getTokens,
   TokensResponse,
 } from '@lifi/sdk';
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { formatUnits } from 'viem';
 import { performWithRetry, toChecksumAddress } from './utils';
 
@@ -67,6 +67,9 @@ export const useTokenManagement = (
   const [availableTokens, setAvailableTokens] = useState<TokensResponse | null>(null);
   const [tokenBalances, setTokenBalances] = useState<Record<string, any> | null>(null);
   const [isTokensLoading, setIsTokensLoading] = useState(true);
+  // Number of the newest token load. A slow load for the previous chain or
+  // wallet can finish after a newer one, so its results must be ignored.
+  const latestLoadRef = useRef(0);
 
   /**
    * Reset token state
@@ -85,6 +88,9 @@ export const useTokenManagement = (
    */
   const fetchTokensAndBalances = useCallback(
     async (currentChainId: number): Promise<void> => {
+      const loadId = ++latestLoadRef.current;
+      const isStale = () => loadId !== latestLoadRef.current;
+
       if (!currentChainId) {
         resetTokens();
         return;
@@ -103,6 +109,7 @@ export const useTokenManagement = (
           'getTokens',
           result => Boolean(result?.tokens?.[currentChainId]?.length)
         );
+        if (isStale()) return;
         console.log('Available tokens:', tokens);
         setAvailableTokens(tokens);
 
@@ -122,6 +129,7 @@ export const useTokenManagement = (
               return Boolean(chainBalances && chainBalances.length > 0);
             }
           );
+          if (isStale()) return;
           console.log('Token balances:', balances);
 
           // Self-custody buys go through Relay (any chain → BZZ on Gnosis), so
@@ -203,9 +211,10 @@ export const useTokenManagement = (
           }
         }
       } catch (error) {
-        console.error('Error fetching tokens and balances:', error);
+        if (!isStale()) console.error('Error fetching tokens and balances:', error);
       } finally {
-        setIsTokensLoading(false);
+        // A newer load is still running and will clear the flag itself.
+        if (!isStale()) setIsTokensLoading(false);
       }
     },
     [address, isConnected, resetTokens]
