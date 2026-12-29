@@ -186,7 +186,7 @@ const SwapComponent: React.FC = () => {
     console.log(`
                                🐝 BEEPORT 🐝    
     ╔════════════════════════════════════════════════════════════════╗
-    ║                         Version: 2.0.0                         ║
+    ║                         Version: 2.0.1                         ║
     ║                                                                ║
     ║            Multichain Swarm Upload & Stamp Manager             ║
     ║              https://github.com/ethersphere/beeport            ║
